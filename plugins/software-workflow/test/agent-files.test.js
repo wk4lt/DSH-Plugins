@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { loadAgents, parseAgentFile } from '../agent-files.js';
+import { loadAgents, parseAgentFile, parseSharedMcp } from '../agent-files.js';
 
 const md = (fields = '', body = 'Instructions with literal ${NOT_EXPANDED}.\n') => `---\nname: Review\ndescription: Review project changes.\n${fields}\n---\n${body}`;
 
@@ -93,6 +93,57 @@ test('MCP validates namespaces, required transport fields, duplicate server name
   assert.throws(() => parseAgentFile(md('mcp:\n  - serverName: checks\n    transport: stdio'), '/agents/test.md'), /command: Required/);
 });
 
+test('parseSharedMcp expands env, filters stages, warns on unknown/incompatible fields, and skips broken entries', () => {
+  const warnings = [], errors = [];
+  const parsed = parseSharedMcp([
+    {
+      serverName: 'project-config',
+      transport: 'streamable-http',
+      url: '${MCP_URL}',
+      headers: { Authorization: 'Bearer ${MCP_TOKEN}' },
+      command: 'ignored-cmd',
+      stages: ['design', 'test'],
+      resources: true,
+      extraField: 'ignored',
+      tools: ['mcp__project-config__resolve_project'],
+    },
+    {
+      serverName: 'broken-env',
+      transport: 'streamable-http',
+      url: '${MISSING_VAR}',
+      tools: ['mcp__broken-env__ping'],
+    },
+    {
+      serverName: 'empty-stages',
+      transport: 'stdio',
+      command: 'node',
+      stages: [],
+      tools: ['mcp__empty-stages__ping'],
+    },
+    'not-an-object',
+  ], {
+    env: { MCP_URL: 'http://127.0.0.1:3900/mcp', MCP_TOKEN: 'secret-val' },
+    warn: msg => warnings.push(msg),
+    error: msg => errors.push(msg),
+  });
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].url, 'http://127.0.0.1:3900/mcp');
+  assert.equal(parsed[0].headers.Authorization, 'Bearer secret-val');
+  assert.equal(parsed[0].resources, true);
+  assert.deepEqual(parsed[0].stages, ['design', 'test']);
+  assert.equal(parsed[0].command, undefined);
+  assert(warnings.some(msg => /mcp\.0\.extraField: unsupported field ignored/.test(msg)));
+  assert(warnings.some(msg => /mcp\.0\.command: ignored for streamable-http/.test(msg)));
+  assert(warnings.some(msg => /mcp\.2\.stages: empty stages array ignored/.test(msg)));
+  assert(errors.some(msg => /mcp\.1\.url: Missing environment variable MISSING_VAR/.test(msg)));
+  assert(errors.some(msg => /mcp\.3: must be an object/.test(msg)));
+  assert(!errors.some(msg => msg.includes('secret-val')));
+
+  const nonArrayErrors = [];
+  assert.deepEqual(parseSharedMcp('invalid', { error: msg => nonArrayErrors.push(msg) }), []);
+  assert(nonArrayErrors.some(msg => /config\.mcp: must be an array/.test(msg)));
+});
+
 test('loading is deterministic and isolated: later sources override; invalid files do not remove good presets', async t => {
   const root = await fixture(t), builtin = join(root, 'builtin'), home = join(root, 'home'), project = join(root, 'project');
   for (const directory of [builtin, join(home, 'agents'), join(project, '.dsh/agents')]) await mkdir(directory, { recursive: true });
@@ -117,12 +168,22 @@ test('loading is deterministic and isolated: later sources override; invalid fil
   assert(errors.some(line => line.includes('missing.md') && line.includes('MISSING')));
 });
 
-test('all four shipped files preserve existing preset identities', async t => {
+test('all four shipped files preserve preset identities and remove acceptance.md handoff', async t => {
   const home = await fixture(t);
   const agents = await loadAgents({ home });
   assert.deepEqual(agents.map(agent => agent.id), ['wk4lt-workflow-design', 'wk4lt-workflow-develop', 'wk4lt-workflow-test', 'wk4lt-workflow-debug']);
   assert.deepEqual(agents.map(agent => agent.name), ['Design', 'Develop', 'Test', 'Debug']);
   assert(agents.every(agent => agent.workflow));
+  assert(agents.every(agent => agent.body.includes('resolve_project')));
+  assert(agents.every(agent => !agent.body.includes('acceptance.md')));
+  assert.equal(agents[0].tools.write, true);
+  assert.equal(agents[0].tools.edit, true);
+  assert.equal(agents[0].shell, 'none');
   assert.equal(agents[3].tools.write, false);
   assert.equal(agents[3].tools.applyPatch, true);
+
+  for (const rel of ['../examples/my-review.md', '../examples/test-with-mcp.md', '../locale/en.json', '../locale/zh.json']) {
+    const text = await readFile(new URL(rel, import.meta.url), 'utf8');
+    assert(!text.includes('acceptance.md'), `${rel} should not reference acceptance.md`);
+  }
 });

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { loadAgents, parseAgentFile } from '../agent-files.js';
-import { compileAgent } from '../agent-presets.js';
+import { loadAgents, parseAgentFile, parseSharedMcp } from '../agent-files.js';
+import { compileAgent, resolveAgentMcp } from '../agent-presets.js';
 import { apply as applyPolicy } from '../mcp-policy.js';
 
 test('the shipped matrix is preserved on both platforms, with jobs and compaction enabled', async () => {
@@ -45,7 +45,7 @@ test('explicit shells, search disabled, readImage, and project sources compile t
   assert(preset.name.includes(agent.source.file));
 });
 
-test('MCP client rows omit tools and the scoped policy combines fully qualified allowlists', () => {
+test('MCP client rows omit tools/resources/stages and scoped policy enforces allowlist and allowResources', () => {
   const agent = parseAgentFile(`---
 name: Checks
 description: Run checks
@@ -58,20 +58,107 @@ mcp:
     transport: stdio
     command: node
     args: [server.js]
+    resources: true
     tools: [mcp__lint__check]
 ---
 Instructions
 `, '/agents/checks.md');
   const preset = compileAgent(agent);
-  assert.equal(Object.hasOwn(preset.plugins.find(row => row.id === 'mcp-checks').config, 'tools'), false);
+  const checksConfig = preset.plugins.find(row => row.id === 'mcp-checks').config;
+  assert.equal(Object.hasOwn(checksConfig, 'tools'), false);
+  assert.equal(Object.hasOwn(checksConfig, 'resources'), false);
+  assert.equal(Object.hasOwn(checksConfig, 'stages'), false);
   const policy = preset.plugins.find(row => row.id === 'mcp-policy');
-  assert.deepEqual(policy.config.mcpTools, ['mcp__checks__run', 'mcp__lint__check']);
+  assert.deepEqual(policy.config, { mcpTools: ['mcp__checks__run', 'mcp__lint__check'], allowResources: true });
+
   let guard;
-  applyPolicy({ tools: { guard: callback => { guard = callback; } } }, policy.config);
+  applyPolicy({ tools: { guard: callback => { guard = callback; } } }, { mcpTools: ['mcp__checks__run'] });
   assert.equal(guard({ name: 'mcp__checks__run' }), undefined);
   assert.equal(guard({ name: 'write' }), undefined);
   assert.match(guard({ name: 'mcp__checks__delete' }), /allowlist/);
-  agent.mcp[0].tools = []; agent.mcp[1].tools = [];
+  assert.match(guard({ name: 'read_mcp_resource' }), /allowlist/);
+  assert.match(guard({ name: 'list_mcp_resources' }), /allowlist/);
+
+  applyPolicy({ tools: { guard: callback => { guard = callback; } } }, policy.config);
+  assert.equal(guard({ name: 'read_mcp_resource' }), undefined);
+  assert.equal(guard({ name: 'list_mcp_resources' }), undefined);
+  assert.equal(guard({ name: 'list_mcp_resource_templates' }), undefined);
+  assert.match(guard({ name: 'mcp__checks__delete' }), /allowlist/);
+
+  agent.mcp[0].tools = []; agent.mcp[1].tools = []; agent.mcp[1].resources = false;
   applyPolicy({ tools: { guard: callback => { guard = callback; } } }, compileAgent(agent).plugins.find(row => row.id === 'mcp-policy').config);
   assert.match(guard({ name: 'mcp__checks__run' }), /allowlist/);
+});
+
+test('shared MCP injects into workflow stages by default, filters stages, and lets file-level MCP override', async () => {
+  const agents = await loadAgents({ home: join(tmpdir(), 'dsh-absent-agent-home') });
+  const ordinary = parseAgentFile('---\nname: Helper\ndescription: Ordinary helper\nworkflow: false\n---\nHelp\n', '/agents/helper.md');
+  const customWorkflow = parseAgentFile(`---
+name: Custom
+description: Custom workflow with override
+workflow: true
+mcp:
+  - serverName: project-config
+    transport: streamable-http
+    url: http://127.0.0.1:4999/mcp
+    tools: [mcp__project-config__list_projects]
+---
+Custom body
+`, '/agents/custom.md');
+
+  const sharedMcp = parseSharedMcp([
+    {
+      serverName: 'project-config',
+      transport: 'streamable-http',
+      url: 'http://127.0.0.1:3900/mcp',
+      tools: ['mcp__project-config__resolve_project'],
+    },
+    {
+      serverName: 'stage-checks',
+      transport: 'streamable-http',
+      url: 'http://127.0.0.1:3901/mcp',
+      stages: ['Develop'],
+      tools: ['mcp__stage-checks__mutate'],
+    },
+    {
+      serverName: 'stage-checks',
+      transport: 'streamable-http',
+      url: 'http://127.0.0.1:3901/mcp',
+      stages: ['test', 'wk4lt-workflow-debug'],
+      tools: ['mcp__stage-checks__verify'],
+    },
+  ]);
+
+  assert.deepEqual(resolveAgentMcp(ordinary, sharedMcp), []);
+
+  const designPreset = compileAgent(agents[0], 'linux', { sharedMcp });
+  assert.equal(designPreset.plugins.find(row => row.id === 'mcp-project-config').config.url, 'http://127.0.0.1:3900/mcp');
+  assert.equal(designPreset.plugins.find(row => row.id === 'mcp-stage-checks'), undefined);
+  assert.deepEqual(designPreset.plugins.find(row => row.id === 'mcp-policy').config, {
+    mcpTools: ['mcp__project-config__resolve_project'],
+  });
+
+  const developPreset = compileAgent(agents[1], 'linux', { sharedMcp });
+  assert.deepEqual(developPreset.plugins.find(row => row.id === 'mcp-policy').config.mcpTools, [
+    'mcp__project-config__resolve_project',
+    'mcp__stage-checks__mutate',
+  ]);
+
+  const testPreset = compileAgent(agents[2], 'linux', { sharedMcp });
+  assert.deepEqual(testPreset.plugins.find(row => row.id === 'mcp-policy').config.mcpTools, [
+    'mcp__project-config__resolve_project',
+    'mcp__stage-checks__verify',
+  ]);
+
+  const debugPreset = compileAgent(agents[3], 'linux', { sharedMcp });
+  assert.deepEqual(debugPreset.plugins.find(row => row.id === 'mcp-policy').config.mcpTools, [
+    'mcp__project-config__resolve_project',
+    'mcp__stage-checks__verify',
+  ]);
+
+  const customPreset = compileAgent(customWorkflow, 'linux', { sharedMcp });
+  assert.equal(customPreset.plugins.find(row => row.id === 'mcp-project-config').config.url, 'http://127.0.0.1:4999/mcp');
+  assert.deepEqual(customPreset.plugins.find(row => row.id === 'mcp-policy').config.mcpTools, [
+    'mcp__project-config__list_projects',
+  ]);
 });

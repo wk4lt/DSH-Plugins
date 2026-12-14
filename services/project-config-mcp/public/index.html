@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DSH 项目配置中心 · Project Config MCP</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <div class="topbar-brand">
+        <div class="brand-mark">MCP</div>
+        <div>
+          <h1 class="brand-title">DSH 项目配置中心</h1>
+          <p class="brand-subtitle">向任意代码仓提供统一的项目画像、工程命令、禁区与阶段指引</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <div class="mcp-pill" title="Streamable-HTTP MCP 端点">
+          <span class="mcp-dot"></span>
+          <code id="mcpEndpointText">/mcp</code>
+        </div>
+        <button type="button" id="btnCopySnippet" class="btn btn-secondary">复制 DSH 配置</button>
+        <button type="button" id="btnOpenMatcher" class="btn btn-secondary">路径匹配测试</button>
+        <button type="button" id="btnImport" class="btn btn-ghost">导入 JSON</button>
+        <button type="button" id="btnExport" class="btn btn-ghost">导出 JSON</button>
+        <button type="button" id="btnAuth" class="btn btn-ghost hidden">管理密钥</button>
+        <input type="file" id="importFileInput" accept="application/json,.json" class="hidden">
+      </div>
+    </header>
+
+    <div id="authBanner" class="auth-banner hidden">
+      <span>当前服务启用了管理鉴权，请输入 Admin Token 后继续管理项目配置。</span>
+      <div class="auth-banner-actions">
+        <input type="password" id="inlineTokenInput" placeholder="输入 ADMIN_TOKEN">
+        <button type="button" id="btnInlineTokenSave" class="btn btn-primary">解锁</button>
+      </div>
+    </div>
+
+    <main class="workspace">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <input type="search" id="searchInput" class="search-input" placeholder="搜索项目名称、ID、技术栈或路径…">
+          <button type="button" id="btnNewProject" class="btn btn-primary btn-block">+ 新建项目</button>
+        </div>
+        <div id="projectList" class="project-list" aria-label="项目列表"></div>
+      </aside>
+
+      <section class="editor-pane">
+        <div id="emptyState" class="empty-state">
+          <div class="empty-card">
+            <h2>还没有选中或创建的项目</h2>
+            <p>把项目配置托管在这里，业务代码仓无需写入任何配置文件。点击左侧「+ 新建项目」或导入已有 JSON 备份即可开始。</p>
+            <div class="empty-actions">
+              <button type="button" id="btnEmptyNew" class="btn btn-primary">创建第一个项目</button>
+              <button type="button" id="btnEmptySnippet" class="btn btn-secondary">查看 DSH 接入配置</button>
+            </div>
+          </div>
+        </div>
+
+        <form id="editorForm" class="editor-form hidden" novalidate>
+          <div class="editor-header">
+            <div class="editor-title-wrap">
+              <h2 id="editorHeading">新建项目</h2>
+              <span id="dirtyBadge" class="badge badge-clean">已同步</span>
+            </div>
+            <div class="editor-header-actions">
+              <button type="button" id="btnCloneProject" class="btn btn-ghost hidden">克隆</button>
+              <button type="button" id="btnDeleteProject" class="btn btn-danger hidden">删除</button>
+              <button type="submit" id="btnSaveProject" class="btn btn-primary">保存配置</button>
+            </div>
+          </div>
+
+          <nav class="tabs" role="tablist">
+            <button type="button" class="tab active" data-tab="basics">基础与匹配规则</button>
+            <button type="button" class="tab" data-tab="profile">项目画像与禁区</button>
+            <button type="button" class="tab" data-tab="commands">工程命令</button>
+            <button type="button" class="tab" data-tab="stages">阶段指引与文档</button>
+          </nav>
+
+          <div class="tab-panels">
+            <!-- Tab 1: Basics & Matchers -->
+            <section class="tab-panel active" data-panel="basics">
+              <div class="grid-two">
+                <label class="field">
+                  <span class="field-label">项目 ID <em>*</em></span>
+                  <input type="text" id="fieldId" required placeholder="例如 acme-gateway（小写字母、数字、._-）">
+                  <span class="field-hint">唯一稳定标识，创建后不可更改。</span>
+                </label>
+                <label class="field">
+                  <span class="field-label">显示名称 <em>*</em></span>
+                  <input type="text" id="fieldName" required placeholder="例如 Acme Payment Gateway">
+                </label>
+              </div>
+              <label class="field">
+                <span class="field-label">一句话简介</span>
+                <textarea id="fieldSummary" rows="2" placeholder="简述该仓库职责、业务定位与核心服务形态"></textarea>
+              </label>
+
+              <div class="section-box">
+                <div class="section-head">
+                  <div>
+                    <h3>SSH 远端工作区匹配（配合 dsh-remote）</h3>
+                    <p>优先匹配同时命中 host 与 pathPrefix 的规则；host 留空则匹配任意机器上的该远端路径。</p>
+                  </div>
+                  <button type="button" id="btnAddRemoteMatcher" class="btn btn-secondary btn-sm">+ 添加远端规则</button>
+                </div>
+                <div id="remoteMatchersList" class="dynamic-list"></div>
+              </div>
+
+              <div class="grid-two">
+                <div class="section-box">
+                  <div class="section-head">
+                    <div>
+                      <h3>本地路径前缀</h3>
+                      <p>匹配本机打开的工作区目录。</p>
+                    </div>
+                    <button type="button" id="btnAddLocalMatcher" class="btn btn-secondary btn-sm">+ 添加路径</button>
+                  </div>
+                  <div id="localMatchersList" class="dynamic-list"></div>
+                </div>
+                <div class="section-box">
+                  <div class="section-head">
+                    <div>
+                      <h3>仓库名兜底</h3>
+                      <p>当路径未命中时按目录名或 org/repo 匹配。</p>
+                    </div>
+                    <button type="button" id="btnAddRepoName" class="btn btn-secondary btn-sm">+ 添加名称</button>
+                  </div>
+                  <div id="repoNamesList" class="dynamic-list"></div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Tab 2: Profile & Forbidden Paths -->
+            <section class="tab-panel" data-panel="profile">
+              <label class="field">
+                <span class="field-label">技术栈（Stack）</span>
+                <input type="text" id="fieldStack" placeholder="例如 Go 1.23 + PostgreSQL 16 + gRPC">
+              </label>
+              <label class="field">
+                <span class="field-label">运行与测试环境说明</span>
+                <textarea id="fieldEnvironment" rows="3" placeholder="例如依赖容器、环境变量要求、测试数据库或特定编译工具链说明"></textarea>
+              </label>
+
+              <div class="section-box">
+                <div class="section-head">
+                  <div>
+                    <h3>核心目录结构</h3>
+                    <p>帮助各阶段快速定位领域逻辑、接口层、测试与生成目录。</p>
+                  </div>
+                  <button type="button" id="btnAddLayout" class="btn btn-secondary btn-sm">+ 添加目录</button>
+                </div>
+                <div id="layoutList" class="dynamic-list"></div>
+              </div>
+
+              <div class="grid-two">
+                <div class="section-box">
+                  <div class="section-head">
+                    <div>
+                      <h3>编码规范与约定</h3>
+                      <p>告知模型开发与审查必须遵守的工程约束。</p>
+                    </div>
+                    <button type="button" id="btnAddConvention" class="btn btn-secondary btn-sm">+ 添加规范</button>
+                  </div>
+                  <div id="conventionsList" class="dynamic-list"></div>
+                </div>
+                <div class="section-box">
+                  <div class="section-head">
+                    <div>
+                      <h3>禁止修改路径（Forbidden Paths）</h3>
+                      <p>提醒模型切勿改动的生成文件、三方依赖或发布脚本。</p>
+                    </div>
+                    <button type="button" id="btnAddForbidden" class="btn btn-secondary btn-sm">+ 添加路径</button>
+                  </div>
+                  <div id="forbiddenList" class="dynamic-list"></div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Tab 3: Commands -->
+            <section class="tab-panel" data-panel="commands">
+              <div class="section-box">
+                <div class="section-head">
+                  <div>
+                    <h3>标准工程命令</h3>
+                    <p>按阶段向模型提供准确可复现的编译、检查、测试、启动与日志命令。不勾选阶段时默认所有阶段可见。</p>
+                  </div>
+                  <button type="button" id="btnAddCommand" class="btn btn-secondary btn-sm">+ 添加命令</button>
+                </div>
+                <div id="commandsList" class="dynamic-list"></div>
+              </div>
+            </section>
+
+            <!-- Tab 4: Stages & Docs -->
+            <section class="tab-panel" data-panel="stages">
+              <div class="section-box">
+                <div class="section-head">
+                  <div>
+                    <h3>分阶段专属指引</h3>
+                    <p>调用 resolve_project(stage) 时按当前工作流阶段精确返回。</p>
+                  </div>
+                  <button type="button" id="btnAddCustomStage" class="btn btn-secondary btn-sm">+ 添加自定义阶段</button>
+                </div>
+                <div class="grid-two stage-grid">
+                  <label class="field">
+                    <span class="field-label">Design 阶段指引</span>
+                    <textarea class="stage-textarea" data-stage="design" rows="3" placeholder="设计期关注重点、架构原则或禁区提醒"></textarea>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Develop 阶段指引</span>
+                    <textarea class="stage-textarea" data-stage="develop" rows="3" placeholder="实现期编码、测试自检或提交前检查要求"></textarea>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Test 阶段指引</span>
+                    <textarea class="stage-textarea" data-stage="test" rows="3" placeholder="验证范围、必跑套件与环境前提说明"></textarea>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Debug 阶段指引</span>
+                    <textarea class="stage-textarea" data-stage="debug" rows="3" placeholder="日志位置、最小复现方式与定位建议"></textarea>
+                  </label>
+                </div>
+                <div id="customStagesList" class="dynamic-list"></div>
+              </div>
+
+              <div class="section-box">
+                <div class="section-head">
+                  <div>
+                    <h3>扩展参考文档（按需通过 get_project_doc 拉取）</h3>
+                    <p>较长的架构说明、协议细节或排障手册可放在这里，避免首轮解析撑爆上下文。</p>
+                  </div>
+                  <button type="button" id="btnAddDoc" class="btn btn-secondary btn-sm">+ 添加文档</button>
+                </div>
+                <div id="docsList" class="dynamic-list"></div>
+              </div>
+            </section>
+          </div>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <!-- Path Matcher Modal -->
+  <div id="matcherModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="matcherModalTitle">
+    <div class="modal-backdrop" data-close-modal="matcherModal"></div>
+    <div class="modal-dialog modal-wide">
+      <div class="modal-header">
+        <h2 id="matcherModalTitle">工作区路径匹配测试器</h2>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="matcherModal">关闭</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">模拟模型调用 <code>resolve_project</code> 时传入的参数，实时检查匹配命中情况与返回数据。</p>
+        <form id="matcherForm" class="matcher-form">
+          <div class="grid-two">
+            <label class="field">
+              <span class="field-label">本地工作区 / 简写 (workspace)</span>
+              <input type="text" id="matchWorkspace" placeholder="例如 D:\Projects\acme-gateway 或 dev@host:/srv/app">
+            </label>
+            <label class="field">
+              <span class="field-label">SSH 主机 (sshHost)</span>
+              <input type="text" id="matchSshHost" placeholder="例如 dev-linux-01 或 10.0.0.12">
+            </label>
+            <label class="field">
+              <span class="field-label">远端目录 (remotePath)</span>
+              <input type="text" id="matchRemotePath" placeholder="例如 /srv/workspace/acme-gateway/src">
+            </label>
+            <label class="field">
+              <span class="field-label">仓库名 (repoName，可选)</span>
+              <input type="text" id="matchRepoName" placeholder="例如 org/acme-gateway">
+            </label>
+          </div>
+          <div class="matcher-controls">
+            <label class="field inline-field">
+              <span class="field-label">目标阶段 (stage)</span>
+              <select id="matchStage">
+                <option value="">（全部）</option>
+                <option value="design">design</option>
+                <option value="develop">develop</option>
+                <option value="test">test</option>
+                <option value="debug">debug</option>
+              </select>
+            </label>
+            <button type="submit" class="btn btn-primary">执行匹配测试</button>
+          </div>
+        </form>
+        <div id="matcherResultBox" class="matcher-result hidden">
+          <div class="matcher-status-row">
+            <span id="matcherStatusBadge" class="badge"></span>
+            <span id="matcherReasonText" class="matcher-reason"></span>
+          </div>
+          <pre id="matcherJsonPreview" class="code-preview"></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- DSH Snippet Modal -->
+  <div id="snippetModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="snippetModalTitle">
+    <div class="modal-backdrop" data-close-modal="snippetModal"></div>
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h2 id="snippetModalTitle">DSH `cordis.patch.yml` 接入配置</h2>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="snippetModal">关闭</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">将以下配置添加到 DSH profile 的 <code>cordis.patch.yml</code>（或在原 <code>wk4lt-software-workflow</code> 条目下补充 <code>config.mcp</code>）后重启 DSH 即可让工作流各阶段自动接入当前配置中心。</p>
+        <pre id="snippetPreview" class="code-preview"></pre>
+        <div class="modal-footer">
+          <button type="button" id="btnCopySnippetConfirm" class="btn btn-primary">复制到剪贴板</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Import Modal -->
+  <div id="importModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+    <div class="modal-backdrop" data-close-modal="importModal"></div>
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h2 id="importModalTitle">导入项目配置 JSON</h2>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="importModal">关闭</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc" id="importSummaryText"></p>
+        <div class="import-modes">
+          <label class="radio-card">
+            <input type="radio" name="importMode" value="merge" checked>
+            <span><strong>合并更新 (Merge)</strong>：按项目 ID 覆盖或新增，保留未包含在文件中的现有项目。</span>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="importMode" value="replace">
+            <span><strong>全量替换 (Replace)</strong>：清空现有列表，完全以导入文件为准。</span>
+          </label>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="importModal">取消</button>
+          <button type="button" id="btnConfirmImport" class="btn btn-primary">确认导入</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

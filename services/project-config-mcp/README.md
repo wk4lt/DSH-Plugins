@@ -1,0 +1,68 @@
+# DSH 项目配置中心（`project-config-mcp`）
+
+独立运行的零构建项目配置管理前后端与 Streamable-HTTP MCP 服务。用来把项目技术栈、目录结构、编码规范、禁改路径、标准命令（build/lint/test/logs）和阶段指引**托管在代码仓外部**，配合 [software-workflow](../../plugins/software-workflow) 与 [dsh-remote](../../plugins/dsh-remote) 实现“任意仓库只写配置即可接管研发流程”。
+
+## 特点
+
+- **零构建 & 零运行时依赖**：纯 Node.js（`>= 22`）标准库后端 + 原生 HTML/CSS/ES Module 前端，无需编译原生模块，无需前端打包工具。
+- **原子 JSON 持久化**：数据落盘于 `DATA_DIR/projects.json`，通过临时文件 + `rename` 原子替换与 `revision` 乐观锁防止并发写坏。
+- **本地与 SSH 远端同构匹配**：支持按 `projectId`、`(sshHost + remotePath)`、`remotePath`、`localPath`（兼容 Windows / POSIX / SFTP `/D:/` 路径）及 `repoNames` 自动识别当前项目，并内置浏览器端「路径匹配测试器」。
+- **标准 Streamable-HTTP `/mcp` 接口**：暴露只读的 `resolve_project`、`list_projects`、`get_project_doc` 工具与 `project://` 资源。
+
+## 快速启动
+
+```sh
+cd services/project-config-mcp
+node ./server.js
+```
+
+默认监听 `http://127.0.0.1:3900`：
+- **管理控制台**：`http://127.0.0.1:3900/`
+- **MCP 端点**：`http://127.0.0.1:3900/mcp`
+- **数据文件**：`services/project-config-mcp/data/projects.json`
+
+### 启动参数与环境变量
+
+| 环境变量 | CLI 参数 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `HOST` | `--host` | `127.0.0.1` | 监听地址；团队内网共享部署可设为 `0.0.0.0` |
+| `PORT` | `--port` | `3900` | 监听端口 |
+| `DATA_DIR` | `--data-dir` | `./data` | `projects.json` 存放目录 |
+| `ADMIN_TOKEN` | `--admin-token` | 空 | 设置后 `/api/*`（`/api/health` 除外）要求 `Authorization: Bearer <token>` |
+| `MCP_TOKEN` | `--mcp-token` | 空 | 设置后 `/mcp` 要求 `Authorization: Bearer <token>` |
+
+## 在 DSH 中接入
+
+在 DSH profile 的 `cordis.patch.yml` 中，为 `wk4lt-software-workflow` 添加共享 MCP 配置（Web 管理页面右上角「复制 DSH 配置」按钮可直接生成该片段）：
+
+```yaml
+- id: wk4lt-software-workflow
+  config:
+    mcp:
+      - serverName: project-config
+        transport: streamable-http
+        url: http://127.0.0.1:3900/mcp
+        # 若服务端设置了 MCP_TOKEN：
+        # headers:
+        #   Authorization: "Bearer ${PROJECT_CONFIG_MCP_TOKEN}"
+        tools:
+          - mcp__project-config__resolve_project
+          - mcp__project-config__list_projects
+          - mcp__project-config__get_project_doc
+```
+
+随后在 DSH 打开任意本地工作区或通过 `dsh-remote` 打开远端 SSH 工作区，选择 **Design / Develop / Test / Debug** 任一工作流阶段即可自动查取对应项目配置，并复用 DSH 原生工具或 `dsh-remote` 的 `rw_*` 工具完成开发、测试与调试。
+
+## MCP 接口概览
+
+- `resolve_project({ workspace?, sshHost?, remotePath?, repoName?, stage?, projectId? })`：按当前工作区匹配项目并返回结构画像、对应 `stage` 过滤后的命令列表、阶段指引和参考文档摘要。
+- `list_projects({ query? })`：列出所有已登记项目摘要，方便在路径未自动命中或存在歧义时二次定位。
+- `get_project_doc({ projectId, slug })`：按需拉取指定项目的扩展 Markdown 参考文档全文。
+
+## 测试
+
+```sh
+cd services/project-config-mcp
+pnpm install
+pnpm test
+```

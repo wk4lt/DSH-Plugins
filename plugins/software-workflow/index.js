@@ -1,7 +1,7 @@
 import { symbols } from '@deepseek-ai/cordis';
 import AgentPreset from '@deepseek-ai/dsh-agent-preset';
 import { z } from 'zod';
-import { loadAgents } from './agent-files.js';
+import { loadAgents, parseSharedMcp } from './agent-files.js';
 import { compileAgent } from './agent-presets.js';
 
 export const inject = ['agents', 'agentPresets', 'sessionProjections'];
@@ -10,7 +10,11 @@ export const selectionPath = '/api/wk4lt-software-workflow/selection';
 export const modesPath = '/dsh-software-workflow/modes';
 export const modesApiPath = '/api/dsh-software-workflow/modes';
 const selectionSchema = z.object({ sessionId: z.string().min(1), mode: z.string().min(1) });
-const configSchema = z.object({ enableProjectAgents: z.boolean().default(false), projectRoot: z.string().min(1).optional() });
+const configSchema = z.object({
+  enableProjectAgents: z.boolean().default(false),
+  projectRoot: z.string().min(1).optional(),
+  mcp: z.array(z.unknown()).default([]),
+});
 
 export function createSelectionProjection(workflowIds) {
   return {
@@ -48,13 +52,13 @@ export function hideAgentPresets(registry, hiddenIds) {
   };
 }
 
-export async function registerAgents(ctx, agents) {
+export async function registerAgents(ctx, agents, { sharedMcp = [] } = {}) {
   const loaded = [];
   for (const agent of agents) {
     try {
       // Use the native preset plugin: it owns registration and disposal. This
       // also keeps the caller's Loader base URL for resolving child plugins.
-      await ctx.plugin(AgentPreset, compileAgent(agent));
+      await ctx.plugin(AgentPreset, compileAgent(agent, process.platform, { sharedMcp }));
       loaded.push(agent);
     } catch {
       ctx.logger.error(`${agent.source.file}:1: could not register preset ${agent.id}; see preset diagnostics`);
@@ -137,10 +141,15 @@ export async function registerAgents(ctx, agents) {
 }
 
 export async function apply(ctx, config = {}) {
-  for (const key of Object.keys(config)) if (!(key in configSchema.shape)) ctx.logger.warn(`software-workflow config.${key}: unsupported field ignored`);
-  const options = configSchema.parse(config);
-  const agents = await loadAgents(options, {
-    warn: message => ctx.logger.warn(message), error: message => ctx.logger.error(message),
+  const raw = config && typeof config === 'object' && !Array.isArray(config) ? config : {};
+  for (const key of Object.keys(raw)) if (!(key in configSchema.shape)) ctx.logger.warn(`software-workflow config.${key}: unsupported field ignored`);
+  const options = configSchema.parse({
+    ...raw,
+    mcp: Array.isArray(raw.mcp) ? raw.mcp : raw.mcp === undefined ? [] : (ctx.logger.error('software-workflow config.mcp: must be an array'), []),
   });
-  await registerAgents(ctx, agents);
+  const warn = message => ctx.logger.warn(message);
+  const error = message => ctx.logger.error(message);
+  const sharedMcp = parseSharedMcp(options.mcp, { env: process.env, warn, error });
+  const agents = await loadAgents(options, { warn, error });
+  await registerAgents(ctx, agents, { sharedMcp });
 }

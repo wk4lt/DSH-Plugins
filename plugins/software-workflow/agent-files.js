@@ -18,7 +18,7 @@ const reconnectSchema = z.object({
   enabled: z.boolean().optional(), initialDelayMs: z.number().int().positive().optional(),
   maxDelayMs: z.number().int().positive().optional(), maxAttempts: z.number().int().positive().optional(),
 });
-const mcpSchema = z.object({
+const mcpBaseShape = {
   serverName: z.string().regex(/^[A-Za-z0-9_-]{1,32}$/),
   transport: z.enum(['stdio', 'streamable-http']),
   command: nonempty.optional(), args: z.array(z.string()).optional(),
@@ -28,8 +28,10 @@ const mcpSchema = z.object({
   toolCallTimeoutMs: z.number().int().positive().optional(),
   failOnStartupError: z.boolean().optional(), maxInstructionBytes: z.number().int().positive().optional(),
   reconnect: reconnectSchema.optional(),
+  resources: z.boolean().default(false),
   tools: z.array(z.string().regex(qualifiedTool)).default([]),
-}).superRefine((server, ctx) => {
+};
+function refineMcpServer(server, ctx) {
   const required = server.transport === 'stdio' ? 'command' : 'url';
   if (!server[required]) ctx.addIssue({ code: 'custom', path: [required], message: `Required for ${server.transport}` });
   server.tools.forEach((tool, index) => {
@@ -37,7 +39,9 @@ const mcpSchema = z.object({
       code: 'custom', path: ['tools', index], message: 'Tool must belong to this serverName',
     });
   });
-});
+}
+const mcpSchema = z.object(mcpBaseShape).superRefine(refineMcpServer);
+const sharedMcpSchema = z.object({ ...mcpBaseShape, stages: z.array(nonempty).optional() }).superRefine(refineMcpServer);
 const agentSchema = z.object({
   id: nonempty, name: nonempty, description: nonempty,
   order: z.number().finite().default(100), workflow: z.boolean().default(false), hidden: z.boolean().default(false),
@@ -53,7 +57,8 @@ const agentSchema = z.object({
 });
 const rootKeys = new Set(Object.keys(agentSchema.shape));
 const toolKeys = new Set(Object.keys(toolSchema.shape));
-const mcpKeys = new Set(Object.keys(mcpSchema.shape));
+const mcpKeys = new Set(Object.keys(mcpBaseShape));
+const sharedMcpKeys = new Set([...mcpKeys, 'stages']);
 const reconnectKeys = new Set(Object.keys(reconnectSchema.shape));
 
 export class AgentFileError extends Error {
@@ -61,6 +66,77 @@ export class AgentFileError extends Error {
     super(`${file}:${line}: ${field ? `${field}: ` : ''}${message}`);
     this.name = 'AgentFileError';
   }
+}
+
+function expandEnvValues(value, path, env, onMissing) {
+  if (typeof value === 'string') return value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_match, variable) => {
+    if (env[variable] === undefined) throw onMissing(path, variable);
+    return env[variable];
+  });
+  if (Array.isArray(value)) return value.map((item, i) => expandEnvValues(item, [...path, i], env, onMissing));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, expandEnvValues(item, [...path, key], env, onMissing)]));
+  return value;
+}
+
+function stripUnknownEntries(value, keys, path, warn, formatWarning) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  return Object.fromEntries(Object.entries(value).filter(([key]) => {
+    if (keys.has(key)) return true;
+    warn(formatWarning([...path, key], 'unsupported field ignored'));
+    return false;
+  }));
+}
+
+function cleanMcpServer(server, pathPrefix, allowedKeys, warn, formatWarning) {
+  const cleaned = stripUnknownEntries(server, allowedKeys, pathPrefix, warn, formatWarning);
+  if (!cleaned || typeof cleaned !== 'object' || Array.isArray(cleaned)) return cleaned;
+  if (cleaned.reconnect !== undefined) {
+    cleaned.reconnect = stripUnknownEntries(cleaned.reconnect, reconnectKeys, [...pathPrefix, 'reconnect'], warn, formatWarning);
+  }
+  const incompatible = cleaned.transport === 'stdio' ? ['url', 'headers']
+    : cleaned.transport === 'streamable-http' ? ['command', 'args', 'env', 'cwd'] : [];
+  for (const key of incompatible) if (key in cleaned) {
+    warn(formatWarning([...pathPrefix, key], `ignored for ${cleaned.transport}`));
+    delete cleaned[key];
+  }
+  return cleaned;
+}
+
+export function parseSharedMcp(entries, { env = process.env, warn = () => {}, error = () => {} } = {}) {
+  if (entries === undefined) return [];
+  if (!Array.isArray(entries)) {
+    error('software-workflow config.mcp: must be an array');
+    return [];
+  }
+  const result = [];
+  for (let i = 0; i < entries.length; i++) {
+    const raw = entries[i];
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      error(`software-workflow config.mcp.${i}: must be an object`);
+      continue;
+    }
+    const formatMsg = (path, message) => `software-workflow config.${path.join('.')}: ${message}`;
+    const cleaned = cleanMcpServer(raw, ['mcp', i], sharedMcpKeys, warn, formatMsg);
+    let expanded;
+    try {
+      expanded = expandEnvValues(cleaned, ['mcp', i], env, (path, variable) => new Error(formatMsg(path, `Missing environment variable ${variable}`)));
+    } catch (cause) {
+      error(cause.message);
+      continue;
+    }
+    const parsed = sharedMcpSchema.safeParse(expanded);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      error(formatMsg(['mcp', i, ...issue.path], issue.message));
+      continue;
+    }
+    if (Array.isArray(parsed.data.stages) && parsed.data.stages.length === 0) {
+      warn(formatMsg(['mcp', i, 'stages'], 'empty stages array ignored'));
+      continue;
+    }
+    result.push(parsed.data);
+  }
+  return result;
 }
 
 export function parseAgentFile(text, file, { env = process.env, warn = () => {}, kind = 'global' } = {}) {
@@ -90,38 +166,11 @@ export function parseAgentFile(text, file, { env = process.env, warn = () => {},
   let data;
   try { data = document.toJS({ maxAliasCount: 50 }); } catch { throw problem([], 'Invalid or excessive YAML aliases'); }
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw problem([], 'Frontmatter must be a mapping');
-  const stripUnknown = (value, keys, path) => {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
-    return Object.fromEntries(Object.entries(value).filter(([key]) => {
-      if (keys.has(key)) return true;
-      warn(`${file}:${lineAt([...path, key])}: ${[...path, key].join('.')}: unsupported field ignored`);
-      return false;
-    }));
-  };
-  data = stripUnknown(data, rootKeys, []);
-  if (data.tools !== undefined) data.tools = stripUnknown(data.tools, toolKeys, ['tools']);
-  if (Array.isArray(data.mcp)) data.mcp = data.mcp.map((server, i) => {
-    const cleaned = stripUnknown(server, mcpKeys, ['mcp', i]);
-    if (!cleaned || typeof cleaned !== 'object' || Array.isArray(cleaned)) return cleaned;
-    if (cleaned.reconnect !== undefined) cleaned.reconnect = stripUnknown(cleaned.reconnect, reconnectKeys, ['mcp', i, 'reconnect']);
-    const incompatible = cleaned.transport === 'stdio' ? ['url', 'headers']
-      : cleaned.transport === 'streamable-http' ? ['command', 'args', 'env', 'cwd'] : [];
-    for (const key of incompatible) if (key in cleaned) {
-      warn(`${file}:${lineAt(['mcp', i, key])}: mcp.${i}.${key}: ignored for ${cleaned.transport}`);
-      delete cleaned[key];
-    }
-    return cleaned;
-  });
-  const expand = (value, path = []) => {
-    if (typeof value === 'string') return value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_match, variable) => {
-      if (env[variable] === undefined) throw problem(path, `Missing environment variable ${variable}`);
-      return env[variable];
-    });
-    if (Array.isArray(value)) return value.map((item, i) => expand(item, [...path, i]));
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, expand(item, [...path, key])]));
-    return value;
-  };
-  data = expand(data);
+  const formatWarning = (path, message) => `${file}:${lineAt(path)}: ${path.join('.')}: ${message}`;
+  data = stripUnknownEntries(data, rootKeys, [], warn, formatWarning);
+  if (data.tools !== undefined) data.tools = stripUnknownEntries(data.tools, toolKeys, ['tools'], warn, formatWarning);
+  if (Array.isArray(data.mcp)) data.mcp = data.mcp.map((server, i) => cleanMcpServer(server, ['mcp', i], mcpKeys, warn, formatWarning));
+  data = expandEnvValues(data, [], env, (path, variable) => problem(path, `Missing environment variable ${variable}`));
   if (data.id === undefined) data.id = basename(file, '.md');
   const parsed = agentSchema.safeParse(data);
   if (!parsed.success) throw problem(parsed.error.issues[0].path, parsed.error.issues[0].message);

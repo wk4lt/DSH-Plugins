@@ -8,7 +8,7 @@ import { act, create } from 'react-test-renderer';
 import { Service } from '@deepseek-ai/cordis';
 import { Session, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session';
 import { loadAgents, parseAgentFile } from '../agent-files.js';
-import { registerAgents, createSelectionProjection, hideAgentPresets, selectionPath, modesPath, modesApiPath } from '../index.js';
+import { registerAgents, apply as applyWorkflowPlugin, createSelectionProjection, hideAgentPresets, selectionPath, modesPath, modesApiPath } from '../index.js';
 
 const builtins = await loadAgents({ home: join(tmpdir(), 'dsh-absent-agent-home') });
 const id = mode => `wk4lt-workflow-${mode}`;
@@ -264,4 +264,57 @@ test('native chip registration can follow its slot declaration', async () => {
   const ui = client({ delayedSeat: true });
   ui.mountNative();
   assert.equal((await ui.renderSeat(id('test'))).current, 'Agent preset');
+});
+
+test('apply() compiles plugin-level config.mcp into workflow presets without blocking on broken shared entries', async t => {
+  const prevDshHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = join(tmpdir(), 'dsh-absent-agent-home-' + Date.now());
+  t.after(() => {
+    if (prevDshHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = prevDshHome;
+  });
+
+  const warnings = [], errors = [], registered = [], disposers = [];
+  const ctx = {
+    agents: { get: () => undefined },
+    logger: { warn: m => warnings.push(m), error: m => errors.push(m) },
+    agentPresets: {
+      defaultId: 'standard',
+      register: async cfg => { registered.push(cfg); return () => {}; },
+      list: async () => registered,
+    },
+    sessionProjections: { register: async () => ({ stateOf: () => ({ preset: 'standard', previousPreset: null }) }) },
+    effect: fn => { const d = fn(); if (d) disposers.push(d); },
+    inject: () => {},
+    async plugin(Plugin, cfg) {
+      for await (const dispose of new Plugin(ctx, cfg)[Service.init]()) disposers.push(dispose);
+    },
+  };
+
+  await applyWorkflowPlugin(ctx, {
+    unknownOption: true,
+    mcp: [
+      {
+        serverName: 'project-config',
+        transport: 'streamable-http',
+        url: 'http://127.0.0.1:3900/mcp',
+        tools: ['mcp__project-config__resolve_project'],
+      },
+      {
+        serverName: 'broken',
+        transport: 'streamable-http',
+        url: '${UNSET_TEST_VAR_XYZ}',
+        tools: ['mcp__broken__ping'],
+      },
+    ],
+  });
+
+  assert.equal(registered.length, 4);
+  for (const preset of registered) {
+    assert(preset.plugins.some(row => row.id === 'mcp-project-config' && row.config.url === 'http://127.0.0.1:3900/mcp'));
+    assert.equal(preset.plugins.some(row => row.id === 'mcp-broken'), false);
+  }
+  assert(warnings.some(msg => /config\.unknownOption: unsupported field ignored/.test(msg)));
+  assert(errors.some(msg => /UNSET_TEST_VAR_XYZ/.test(msg)));
+  disposers.reverse().forEach(d => d());
 });
