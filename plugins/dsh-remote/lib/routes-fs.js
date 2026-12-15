@@ -10,7 +10,7 @@ import {
   normalizeRemotePath, joinRemotePath, remoteDirname, mkdirRemoteDirs, relPathUnder, toDisplayPath, toSftpPath,
 } from './paths.js'
 import { listDirStructured, listRemoteDrives, removeRemoteTree, previewRemoteFile } from './remote-fs.js'
-import { downloadFile, localDownloadPath, loadSyncState, saveSyncState, syncTree } from './sync.js'
+import { downloadFile, localDownloadPath, transferTree } from './sync.js'
 
 export function createFsRoutes({
   sendJson,
@@ -23,6 +23,7 @@ export function createFsRoutes({
   mirrorDirFor,
   ignoreMatcher,
   runWorkspaceTransfer,
+  trackTransfer,
 }) {
   const bindOrReply = async (req, res, body = {}) => {
     try {
@@ -249,7 +250,7 @@ export function createFsRoutes({
             const base = b.mirrorDir || mirrorDirFor(ws, b.host, b.username, b.port)
             const workspaceRel = relPathUnder(ws, p)
             const rel = workspaceRel ?? toSftpPath(p).replace(/^\//, '')
-            return await runWorkspaceTransfer(base, b.mapping, b.syncFile, async () => {
+            return await trackTransfer(body.transferId, progress => runWorkspaceTransfer(base, b.mapping, b.fingerprint, async () => {
               const st = await sftp.stat(p).catch(error => {
                 if (error.code === 2 || error.code === 'ENOENT') return null
                 throw error
@@ -269,16 +270,13 @@ export function createFsRoutes({
               if (reserved || (directory && rel && isIgnored(rel, true))) {
                 return sendJson(res, 400, { ok: false, error: `Download path is ignored: ${p}` })
               }
-              const state = workspaceRel === null ? {} : loadSyncState(base, b.syncFile)
               if (directory) {
-                const { stats, nextState } = await syncTree(sftp, p, local, {
-                  maxFileBytes: config.maxFileBytes, workspaceRoot, state, isIgnored,
+                const stats = await transferTree(sftp, p, local, {
+                  maxFileBytes: config.maxFileBytes, workspaceRoot, progress, isIgnored,
                 })
-                if (workspaceRel !== null) saveSyncState(base, nextState, b.syncFile)
                 const details = stats.errors.slice(0, 10).map(({ path, reason }) => `${path}: ${reason}`)
                 if (stats.errors.length > 10) details.push(`${stats.errors.length - 10} more paths failed`)
                 if (stats.skippedLarge) details.push(`${stats.skippedLarge} file(s) exceeded the size limit`)
-                if (stats.truncated) details.push('Reached the directory depth or file count limit')
                 if (details.length) {
                   const error = `Downloaded ${stats.files} file(s) to ${local}.\n${details.join('\n')}`
                   const status = stats.errors.some(e => e.code !== 'LOCAL_PATH') ? 500 : 409
@@ -288,14 +286,16 @@ export function createFsRoutes({
                 return sendJson(res, 200, { ok: true, bytes: stats.bytes, local, files: stats.files })
               }
               mkdirSync(path.dirname(local), { recursive: true })
-              await downloadFile(sftp, p, local, st)
-              if (workspaceRel !== null) {
-                state[workspaceRel] = { size: st.size, mtime: st.mtime }
-                saveSyncState(base, state, b.syncFile)
-              }
+              const start = Date.now()
+              const step = bytes => progress({
+                phase: 'transfer', total: 1, done: 0, current: rel, bytes, totalBytes: st.size,
+                speed: Math.round(bytes * 1000 / Math.max(1, Date.now() - start)),
+              })
+              step(0)
+              await downloadFile(sftp, p, local, st, step)
               audit('download', `download ${p}`, 0, b)
-              return sendJson(res, 200, { ok: true, bytes: st.size, local })
-            })
+              return sendJson(res, 200, { ok: true, files: 1, bytes: st.size, local })
+            }))
           }
           return sendJson(res, 400, { ok: false, error: 'unknown op' })
         } catch (err) {

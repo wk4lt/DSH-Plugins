@@ -33,7 +33,8 @@
 import { existsSync, mkdirSync, statSync, writeFileSync, utimesSync } from 'node:fs'
 import path from 'node:path'
 import { joinRemotePath, relPathUnder } from './paths.js'
-import { loadSyncState, saveSyncState } from './sync.js'
+import { randomUUID } from 'node:crypto'
+import { readFileSync, renameSync, rmSync } from 'node:fs'
 
 /** File names treated as agent instruction files (compared case-insensitively;
  *  the mirrored copy keeps the remote's exact casing). */
@@ -133,9 +134,27 @@ export async function scanInstructionFiles(sftp, remoteRoot, opts = {}) {
   return files
 }
 
-// The three-way keys mirror lib/sync.js exactly (size + whole-second mtime):
-// a file this module places into the mirror must be indistinguishable from
-// one rw_sync pulled, or the next sync would report a phantom conflict.
+/** Load the sync-state snapshot from a mirror dir (or {}). */
+function loadSyncState(localDir, file = path.join(localDir, '.dsh-remote-sync-state.json')) {
+  try {
+    const j = JSON.parse(readFileSync(file, 'utf8'))
+    if (j && typeof j === 'object' && !Array.isArray(j)) return j
+  } catch {}
+  return {}
+}
+
+/** Persist the snapshot (atomic-ish: tmp + rename). */
+function saveSyncState(localDir, state, file = path.join(localDir, '.dsh-remote-sync-state.json')) {
+  const temporary = file + '.tmp-' + randomUUID()
+  try {
+    mkdirSync(path.dirname(file), { recursive: true })
+    writeFileSync(temporary, JSON.stringify(state, null, 1))
+    renameSync(temporary, file)
+  } catch { /* best effort */ } finally {
+    try { rmSync(temporary, { force: true }) } catch { /* best effort */ }
+  }
+}
+
 const keyOf = (size, mtime) => `${size}:${Math.floor(mtime || 0)}`
 const localKeyOf = (st) => (st ? keyOf(st.size, st.mtimeMs / 1000) : null)
 
@@ -178,8 +197,6 @@ export function syncInstructionsToMirror(files, mirrorDir) {
     try {
       mkdirSync(path.dirname(lp), { recursive: true })
       writeFileSync(lp, f.content)
-      // Align the local mtime to the remote's so the next rw_sync sees
-      // L==R==S and skips the file instead of flagging a local modification.
       try { utimesSync(lp, new Date(f.mtime * 1000), new Date(f.mtime * 1000)) } catch { /* cosmetic */ }
       state[f.rel] = { size: f.size, mtime: f.mtime }
       stateDirty = true

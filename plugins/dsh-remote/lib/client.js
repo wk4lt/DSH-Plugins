@@ -322,8 +322,13 @@ window.__ModuleLoader__.load({
         'session.workspace': '远程工作区',
         'session.remotePath': '远程工作目录',
         'session.localPath': '本地目录',
-        'session.pull': '拉取并覆盖本地',
-        'session.push': '推送到远端',
+        'session.pull': '↓ 全量下载',
+        'session.push': '↑ 全量上传',
+        'transfer.scan': '正在扫描，已发现 {count} 个文件',
+        'transfer.failed': '{count} 项失败',
+        'transfer.wait': '正在准备传输…',
+        'transfer.done': '100% · 已完成 · {count} 个文件 · {size}',
+        'transfer.hint': '直接覆盖目标端同名文件，保留目标端独有文件。',
         'explorer.loading': '加载中…',
         'explorer.dirMissing': '目录不存在或已被删除',
         'explorer.notConnected': '未连接远程主机（重启后需在设置中将机器「设为当前」，或刷新右侧列）',
@@ -331,7 +336,7 @@ window.__ModuleLoader__.load({
         'explorer.busy': '处理中… ',
         'explorer.menuExpand': '📂 展开/收起',
         'explorer.menuOpen': '📄 打开文件',
-        'explorer.menuDownload': '⬇ 下载到本地镜像',
+        'explorer.menuDownload': '⬇ 下载到本地',
         'explorer.menuCopyRel': '📋 复制相对地址',
         'explorer.menuCopyAbs': '📋 复制绝对地址',
         'explorer.menuRename': '✏ 重命名',
@@ -359,7 +364,7 @@ window.__ModuleLoader__.load({
         'file.conflict': '远端文件已变化，请重新读取',
         'file.dirty': '未保存',
         'file.saveHint': 'Ctrl/⌘+S 保存',
-        'file.downloaded': '已下载到本地镜像{local}',
+        'file.downloaded': '已下载到本地{local}',
         'file.downloadedAt': ': {path}',
         'file.readFail': '远程读取失败: {msg}',
         'file.listFail': '远程目录读取失败: {msg}',
@@ -597,8 +602,13 @@ window.__ModuleLoader__.load({
         'session.workspace': 'Remote workspace',
         'session.remotePath': 'Remote working directory',
         'session.localPath': 'Local directory',
-        'session.pull': 'Pull and overwrite locally',
-        'session.push': 'Push to remote',
+        'session.pull': '↓ Download all',
+        'session.push': '↑ Upload all',
+        'transfer.scan': 'Scanning · {count} files found',
+        'transfer.failed': '{count} failed',
+        'transfer.wait': 'Preparing transfer…',
+        'transfer.done': '100% · Complete · {count} files · {size}',
+        'transfer.hint': 'Overwrites matching files. Keeps destination-only files.',
         'explorer.loading': 'Loading…',
         'explorer.dirMissing': 'Directory does not exist or was deleted',
         'explorer.notConnected': 'Not connected to the remote host (after a restart, set a machine as "current" in Settings, or refresh the right column)',
@@ -606,7 +616,7 @@ window.__ModuleLoader__.load({
         'explorer.busy': 'Processing… ',
         'explorer.menuExpand': '📂 Expand/collapse',
         'explorer.menuOpen': '📄 Open file',
-        'explorer.menuDownload': '⬇ Download to local mirror',
+        'explorer.menuDownload': '⬇ Download to local',
         'explorer.menuCopyRel': '📋 Copy relative path',
         'explorer.menuCopyAbs': '📋 Copy absolute path',
         'explorer.menuRename': '✏ Rename',
@@ -2304,6 +2314,57 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function formatBytes(n) {
+      if (n < 1024) return n + ' B'
+      if (n < 1048576) return (n / 1024).toFixed(1) + ' KiB'
+      return (n / 1048576).toFixed(1) + ' MiB'
+    }
+
+    function transferStatus(p) {
+      if (!p) return null
+      const active = p.phase === 'transfer'
+      const ratio = active ? (p.totalBytes ? p.bytes / p.totalBytes : p.done / p.total) : 0
+      const percent = active && p.done === p.total && !p.failed ? 100 : Math.min(99, Math.floor(ratio * 100))
+      const title = active ? tr(p.upload ? 'session.push' : 'session.pull') + ' · ' + percent + '%'
+        : p.phase === 'scan' ? tr('transfer.scan', { count: p.total }) : tr('transfer.wait')
+      return h('div', { role: 'status', style: { padding: '8px 10px', minWidth: 0, fontSize: 12, fontVariantNumeric: 'tabular-nums' } },
+        h('strong', null, title),
+        h('progress', { max: 100, value: active ? percent : undefined, 'aria-label': title,
+          style: { display: 'block', width: '100%', height: 10, margin: '6px 0', accentColor: '#248863' } }),
+        active ? h('div', null, p.done + ' / ' + p.total + ' · ' + formatBytes(p.bytes) + ' / ' + formatBytes(p.totalBytes) + ' · ' + formatBytes(p.speed) + '/s',
+          p.failed ? ' · ' + tr('transfer.failed', { count: p.failed }) : '') : null,
+        p.current ? h('div', { title: p.current, style: { overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', opacity: 0.8 } }, p.current) : null)
+    }
+
+    function useTransfer() {
+      const [progress, setProgress] = React.useState(null)
+      const timer = React.useRef(null)
+      React.useEffect(() => () => { clearInterval(timer.current); timer.current = null }, [])
+      const run = async (url, body) => {
+        const transferId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+        const upload = body.direction === 'push'
+        setProgress({ phase: 'waiting', upload })
+        let polling = false
+        const handle = setInterval(async () => {
+          if (polling) return
+          polling = true
+          try {
+            const { progress } = await api('GET', '/dsh-remote/transfer-progress?id=' + transferId)
+            if (timer.current === handle && progress) setProgress({ ...progress, upload })
+          } catch { /* The original request owns the final result. */ }
+          finally { polling = false }
+        }, 350)
+        timer.current = handle
+        try {
+          return await api('POST', url, { ...body, transferId })
+        } finally {
+          clearInterval(handle)
+          if (timer.current === handle) { timer.current = null; setProgress(null) }
+        }
+      }
+      return { run, status: transferStatus(progress) }
+    }
+
     // Conversation header chip for the CURRENT session: the one place the host
     // can stay visible without hovering anything (the row's 16px cell is too
     // narrow for an address). Renders nothing for a local session.
@@ -2312,6 +2373,7 @@ window.__ModuleLoader__.load({
     // (exactly like the shipped "open in app" utility) and the chip needs
     // nothing from the sidebar.
     function RemoteSessionChip(props) {
+      const transfer = useTransfer()
       const m = useSessionMirror(props.sessionId, props.useSessions)
       const [open, setOpen] = React.useState(false)
       const [pending, setPending] = React.useState(false)
@@ -2321,8 +2383,10 @@ window.__ModuleLoader__.load({
       const sync = async direction => {
         setPending(true); setMessage(null)
         try {
-          const result = await api('POST', '/dsh-remote/sync-workspace', { sessionId: props.sessionId, direction })
-          setMessage({ text: result.text })
+          const result = await transfer.run('/dsh-remote/sync-workspace', { sessionId: props.sessionId, direction })
+          setMessage(result.ok
+            ? { text: tr('transfer.done', { count: result.files, size: formatBytes(result.bytes) }) }
+            : { text: result.text, failed: true })
         } catch (error) {
           setMessage({ text: error.message, failed: true })
         } finally {
@@ -2350,7 +2414,8 @@ window.__ModuleLoader__.load({
       },
         h('p', { style: { overflowWrap: 'anywhere' } }, tr('session.remotePath'), ' ', h('code', null, target, ' ', m.remotePath)),
         h('p', { style: { overflowWrap: 'anywhere' } }, tr('session.localPath'), ' ', h('code', null, m.localPath || m.dir)),
-        pending ? h('p', { role: 'status' }, tr('picker.loading')) : null,
+        h('p', { style: { fontSize: 12 } }, tr('transfer.hint')),
+        transfer.status,
         message ? h('pre', { role: message.failed ? 'alert' : 'status', style: { whiteSpace: 'pre-wrap' } }, message.text) : null,
       ) : null)
     }
@@ -2574,6 +2639,8 @@ window.__ModuleLoader__.load({
       const dataRef = React.useRef(data)
       const [err, setErr] = React.useState('')
       const [busy, setBusy] = React.useState('')
+      const [receipt, setReceipt] = React.useState('')
+      const transfer = useTransfer()
       const [picker, setPicker] = React.useState(false)
       const [menu, setMenu] = React.useState(null) // { x, y, path, isDir, name }
       const [rootOpen, setRootOpen] = React.useState(true) // first level expanded by default
@@ -2780,9 +2847,12 @@ window.__ModuleLoader__.load({
       }
 
       const doFs = (op, payload, refreshParent) => {
-        setBusy(op)
-        return api('POST', '/dsh-remote/fs', withSessionBody({ op, ...payload }, sessionId))
-          .then(() => {
+        if (busy) return
+        setBusy(op); setReceipt(''); setErr('')
+        const body = withSessionBody({ op, ...payload }, sessionId)
+        const request = op === 'download' ? transfer.run('/dsh-remote/fs', body) : api('POST', '/dsh-remote/fs', body)
+        return request.then(result => {
+            if (op === 'download') setReceipt(tr('transfer.done', { count: result.files, size: formatBytes(result.bytes) }))
             setErr('')
             if (refreshParent) {
               dataRef.current = {}
@@ -2961,6 +3031,8 @@ window.__ModuleLoader__.load({
           onClose: () => setMenu(null),
         }) : null,
         confirmUi.node,
+        transfer.status,
+        receipt ? h('div', { role: 'status', style: { padding: '4px 8px', fontSize: 12 } }, receipt) : null,
         err ? React.createElement('div', { style: { color: T.danger, fontSize: 12, padding: '4px 8px' } }, (busy ? tr('explorer.busy') : '') + err) : null,
         namePrompt ? React.createElement(PromptDialog, {
           title: namePrompt.kind === 'rename' ? tr('explorer.renameTitle') : tr('explorer.mkdirTitle'),
@@ -2985,6 +3057,8 @@ window.__ModuleLoader__.load({
 
     // ── Remote file tab (opened by the explorer; live read + explicit edit) ──
     function RemoteFileTab(props) {
+      const transfer = useTransfer()
+      const [receipt, setReceipt] = React.useState('')
       const { tab, scope } = props
       const path = tab.path || ''
       const fileSessionId = scope && scope.sessionId
@@ -3032,8 +3106,9 @@ window.__ModuleLoader__.load({
       }
       const downloadMirror = () => {
         setSaving(true); setErr('')
-        api('POST', '/dsh-remote/fs', withSessionBody({ op: 'download', path }, fileSessionId))
-          .then((r) => setErr(tr('file.downloaded', { local: (r && r.local ? tr('file.downloadedAt', { path: r.local }) : '') })))
+        setReceipt('')
+        transfer.run('/dsh-remote/fs', withSessionBody({ op: 'download', path }, fileSessionId))
+          .then((r) => setReceipt(tr('file.downloaded', { local: (r && r.local ? tr('file.downloadedAt', { path: r.local }) : '') })))
           .catch((e) => setErr(String((e && e.message) || e)))
           .finally(() => setSaving(false))
       }
@@ -3055,6 +3130,8 @@ window.__ModuleLoader__.load({
                 React.createElement('button', { type: 'button', className: 'dsh-rw-btn', style: { ...buttonS, padding: '2px 10px', fontSize: 12 }, onClick: downloadMirror, disabled: saving }, tr('file.download'))),
         ),
         React.createElement('div', { style: { flex: 1, overflow: 'auto', minHeight: 0, display: 'flex', flexDirection: 'column' } },
+          transfer.status,
+          receipt ? h('div', { role: 'status', style: { padding: '6px 12px', overflowWrap: 'anywhere' } }, receipt) : null,
           err ? React.createElement('div', { style: { color: T.danger, padding: '8px 12px', fontSize: 13, flexShrink: 0 } }, err) : null,
           loading ? React.createElement('div', { style: { opacity: 0.7, padding: 12, fontSize: 13 } }, tr('file.loading'))
             : (data && data.binary

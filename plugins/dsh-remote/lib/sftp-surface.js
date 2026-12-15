@@ -101,8 +101,8 @@ export function buildSftpSurface(sftp, { commandTimeoutMs, onTimeout }) {
     setstat: (p, attrs) => withTimeout((d, a, cb) => sftp.setstat(d, a, cb))(P(p), attrs),
     readFile: (p) => withTimeout((d, cb) => sftp.readFile(d, cb))(P(p)),
     writeFile: (p, data) => withTimeout((d, data2, cb) => sftp.writeFile(d, data2, cb))(P(p), data),
-    fastGet: (p, lp) => withTimeout((d, l, cb) => sftp.fastGet(d, l, cb))(P(p), lp),
-    fastPut: (lp, p) => withTimeout((l, d, cb) => sftp.fastPut(l, d, cb))(lp, P(p)),
+    fastGet: (p, lp, step) => withTimeout((d, l, cb) => sftp.fastGet(d, l, { step }, cb))(P(p), lp),
+    fastPut: (lp, p, step) => withTimeout((l, d, cb) => sftp.fastPut(l, d, { step }, cb))(lp, P(p)),
     // Range read for oversized previews: never downloads the whole file.
     readPartial: (p, offset, length) => withTimeout((d, off, len, cb) => {
       sftp.open(d, 'r', (e, handle) => {

@@ -9,7 +9,7 @@
 //   • JSON endpoints the client settings page + sidebar use over the harness
 //     `webServer` (machines / ls / read / write / fs / forwards / task / audit /
 //     ssh-config / local-pick / …),
-//   • local mirror of the remote workspace (three-way conflict-aware SFTP sync),
+//   • local mirror of the remote workspace (explicit full SFTP transfers),
 //   • optional OS-keychain password storage, command audit log, TOFU host keys.
 //
 // The engine (path guard + shell quoting + ssh pool + exec) keeps the proven
@@ -37,7 +37,7 @@ import { listAliases, sshConfigPath, readSshConfigText, sshAliasTarget, resolveL
 import { ensurePrivateSshConfig } from './private-ssh-config.cjs'
 import { createRemoteFileReference, installFileReferenceOverlay, DEFAULT_EXCLUDED_DIRECTORIES } from './file-reference.js'
 import { getSecret, deleteSecret, platformBackend, persistPassword } from './credential.js'
-import { syncTree, pushTree, loadSyncState, saveSyncState } from './sync.js'
+import { transferTree } from './sync.js'
 import { createInstructionIndex, formatInstructionIndex } from './instructions.js'
 import { resolveExecTimeout, formatExecResult, startExecJob, execWithOptionalPromotion } from './exec-job.js'
 import { createInjectionTracker, refreshTouched, buildInstructionMessage, pickUserMessageFactory, loadBundledUserMessageFactory } from './instructions-dynamic.js'
@@ -953,19 +953,30 @@ export async function apply(ctx, config) {
   const wsPath = () => (config.workspace || '').trim()
   // A regular checkout stays local even when a remote workspace syncs to it.
   const sessionWorkspace = cwd => resolveMirror(cwd, remoteWorkspacesRoot())
-  const mappingSyncFile = (mapping, machine) => {
+  const mappingFingerprint = (mapping, machine) => {
     if (!mapping) return undefined
     const target = createHash('sha256').update(JSON.stringify([mapping.revision, poolKey(machine)])).digest('hex')
-    return path.join(remoteWorkspacesRoot(), '.mapping-sync', target + '.json')
+    return target
+  }
+  // One opaque client token per live request. Drop progress on completion.
+  const transfers = new Map()
+  const trackTransfer = async (id, operation) => {
+    if (!id) return operation(() => {})
+    if (typeof id !== 'string' || !/^[a-f0-9-]{32,64}$/i.test(id) || transfers.has(id)) {
+      throw new Error('Invalid or duplicate transfer ID')
+    }
+    transfers.set(id, { phase: 'waiting' })
+    try { return await operation(value => { if (transfers.has(id)) transfers.set(id, value) }) }
+    finally { transfers.delete(id) }
   }
   const workspaceTransfers = new Map()
-  const runWorkspaceTransfer = (localDir, mapping, syncFile, operation) => {
+  const runWorkspaceTransfer = (localDir, mapping, fingerprint, operation) => {
     const previous = workspaceTransfers.get(localDir) || Promise.resolve()
     const current = previous.catch(() => {}).then(() => {
       if (mapping) {
         const live = mappingForLocal(remoteWorkspacesRoot(), mapping.localPath)
         const record = machines[machineIndex(mapping.machineId)]
-        if (!record || live?.revision !== mapping.revision || mappingSyncFile(live, identityOf(record)) !== syncFile) {
+        if (!record || live?.revision !== mapping.revision || mappingFingerprint(live, identityOf(record)) !== fingerprint) {
           throw new Error('The directory mapping changed. Reopen the workspace and retry.')
         }
       }
@@ -1152,7 +1163,7 @@ export async function apply(ctx, config) {
           machineId: machine.machineId,
           mirrorDir,
           mapping,
-          syncFile: mappingSyncFile(mapping, machine),
+          fingerprint: mappingFingerprint(mapping, machine),
           bound: true,
           local: false,
         }
@@ -1242,7 +1253,7 @@ export async function apply(ctx, config) {
           machineId: machine.machineId,
           mirrorDir,
           mapping,
-          syncFile: mappingSyncFile(mapping, machine),
+          fingerprint: mappingFingerprint(mapping, machine),
           bound: true,
           local: false,
         }
@@ -1814,116 +1825,47 @@ export async function apply(ctx, config) {
       },
     }),
 
-    defineTool({
-      name: 'rw_sync',
-      description:
-        'Download the current remote workspace into its local mirror over SFTP. Remote files overwrite differing local files.',
+    ...['rw_sync', 'rw_push'].map(name => defineTool({
+      name,
+      description: name === 'rw_sync'
+        ? 'Download all included files, overwriting local changes. Keep local-only files.'
+        : 'Upload all included files, overwriting remote changes. Keep remote-only files.',
       parameters: {
-        depth: { type: 'integer', description: 'Max directory depth to mirror (default 8)' },
-        maxFiles: { type: 'integer', description: 'Max files to download (default 2000)' },
-        dryRun: { type: 'boolean', description: 'Compute the plan without downloading (default false)' },
-        async: { type: 'boolean', description: 'Run in the background and return a task id (default false)' },
+        dryRun: { type: 'boolean', description: 'Count files without writing' },
+        async: { type: 'boolean', description: 'Run in the background and return a task id' },
       },
       output: textOut,
       async execute(args, exec) {
-        const b = requireBinding(exec, 'rw_sync')
-        const p = b.ws
-        const local = !b.bound && !args.dryRun
-          ? ensureMirror(p, b.host, b.username, b.port, { alias: aliasOf(activeMachine()) })
-          : b.mirrorDir || mirrorDirFor(p, b.host, b.username, b.port)
-        if (!b.mapping && !args.dryRun) mkdirSync(local, { recursive: true })
-        const depth = Math.min(Math.max(Number(args.depth) || 8, 1), 16)
-        const maxFiles = Math.min(Math.max(Number(args.maxFiles) || 2000, 1), 20000)
-        const isIgnored = ignoreMatcher(p)
-        const body = { maxDepth: depth, maxFiles, dryRun: !!args.dryRun, isIgnored }
-        const runSync = async () => {
-          let sftp
-          try {
-            sftp = await b.pool.sftp()
-          } catch (err) {
-            throw new Error('sftp unavailable: ' + ((err && err.message) || err))
-          }
-          const state = loadSyncState(local, b.syncFile)
-          const { stats, nextState } = await syncTree(sftp, p, local, { ...body, state, maxFileBytes: config.maxFileBytes })
-          if (!args.dryRun) saveSyncState(local, nextState, b.syncFile)
-          let text = `${args.dryRun ? 'WOULD download' : 'Downloaded'} ${stats.files} file(s) from ${p} → ${local}.`
-          if (stats.truncated) text += ` TRUNCATED (hit depth=${depth} or maxFiles=${maxFiles} cap; raise maxFiles/depth and re-run).`
-          if (stats.skippedUnchanged) text += ` ${stats.skippedUnchanged} unchanged.`
-          if (stats.skippedLarge) text += ` ${stats.skippedLarge} too large (over ${config.maxFileBytes} bytes).`
+        const upload = name === 'rw_push'
+        const b = requireBinding(exec, name)
+        const local = !upload && !b.bound && !args.dryRun
+          ? ensureMirror(b.ws, b.host, b.username, b.port, { alias: aliasOf(activeMachine()) })
+          : b.mirrorDir || mirrorDirFor(b.ws, b.host, b.username, b.port)
+        if (upload && !existsSync(local)) throw new Error('Missing local workspace: ' + local)
+        const run = () => runWorkspaceTransfer(local, b.mapping, b.fingerprint, async () => {
+          const stats = await transferTree(await b.pool.sftp(), b.ws, local, {
+            upload, dryRun: !!args.dryRun, maxFileBytes: config.maxFileBytes,
+            isIgnored: ignoreMatcher(b.ws), progress: exec.onTransferProgress,
+          })
+          const verb = args.dryRun ? (upload ? 'WOULD upload' : 'WOULD download') : (upload ? 'Uploaded' : 'Downloaded')
+          const lines = [verb + ' ' + stats.files + ' file(s) → ' + (upload ? b.ws : local)]
+          if (stats.skippedLarge) lines.push(stats.skippedLarge + ' too large (limit ' + config.maxFileBytes + ' bytes)')
           if (stats.errors.length) {
-            text += `\n⚠ ${stats.errors.length} download error(s):`
-            for (const e of stats.errors.slice(0, 10)) text += `\n  ${e.path} — ${e.reason}`
-            if (stats.errors.length > 10) text += `\n  … and ${stats.errors.length - 10} more`
+            lines.push(stats.errors.length + ' error(s)')
+            for (const e of stats.errors.slice(0, 10)) lines.push(e.path + ' — ' + e.reason)
           }
-          return { text }
-        }
-        // Issue #68: a real sync can pull in (or obsolete) instruction files —
-        // refresh the prompt index afterwards. Kept inside the task body so a
-        // background sync refreshes when IT finishes, not when it is queued.
-        const runSyncAndIndex = async () => {
-          const r = await runSync()
-          if (!args.dryRun) {
-            try { await instructionIndex.refresh({ pool: b.pool, ws: p, mirrorDir: local, writeMirror: !b.mapping, force: true }) } catch { /* best effort */ }
+          if (!args.dryRun && !upload) {
+            try { await instructionIndex.refresh({ pool: b.pool, ws: b.ws, mirrorDir: local, writeMirror: false, force: true }) } catch { /* best effort */ }
           }
-          return r
-        }
-        if (args.async) {
-          const t = tasks.start('sync', `sync ${p}`, () => runWorkspaceTransfer(local, b.mapping, b.syncFile, runSyncAndIndex))
-          return { text: `sync started in background: taskId=${t.id} (GET /dsh-remote/task?id=${t.id} for progress)` }
-        }
-        return runWorkspaceTransfer(local, b.mapping, b.syncFile, runSyncAndIndex)
+          exec.onTransferResult?.(stats)
+          return { text: lines.join('\n') }
+        })
+        if (!args.async) return run()
+        const kind = upload ? 'push' : 'sync'
+        const task = tasks.start(kind, kind + ' ' + b.ws, run)
+        return { text: kind + ' started in background: taskId=' + task.id }
       },
-    }),
-
-    defineTool({
-      name: 'rw_push',
-      description:
-        'Upload the local mirror of the current remote workspace back to the remote host over SFTP (bounded, three-way conflict-aware). Use after editing files in the local mirror so the remote reflects your changes. Conflicts (both sides modified) are reported and never overwritten; use force=true to override.',
-      parameters: {
-        maxFiles: { type: 'integer', description: 'Max files to upload (default 2000)' },
-        dryRun: { type: 'boolean', description: 'Compute the plan without uploading (default false)' },
-        force: { type: 'boolean', description: 'Overwrite conflicting files (default false)' },
-        async: { type: 'boolean', description: 'Run in the background and return a task id (default false)' },
-      },
-      output: textOut,
-      async execute(args, exec) {
-        const b = requireBinding(exec, 'rw_push')
-        const p = b.ws
-        const local = b.mirrorDir || mirrorDirFor(p, b.host, b.username, b.port)
-        if (!existsSync(local)) throw new Error(`rw_push: local mirror does not exist — run rw_sync first (${local})`)
-        const maxFiles = Math.min(Math.max(Number(args.maxFiles) || 2000, 1), 20000)
-        const isIgnored = ignoreMatcher(p)
-        const body = { maxFiles, dryRun: !!args.dryRun, force: !!args.force, isIgnored, protectExisting: !!b.mapping }
-        const runPush = async () => {
-          let sftp
-          try {
-            sftp = await b.pool.sftp()
-          } catch (err) {
-            throw new Error('sftp unavailable: ' + ((err && err.message) || err))
-          }
-          const state = loadSyncState(local, b.syncFile)
-          const { stats, nextState } = await pushTree(sftp, local, p, { ...body, state, maxFileBytes: config.maxFileBytes })
-          if (!args.dryRun) saveSyncState(local, nextState, b.syncFile)
-          let text = `${args.dryRun ? 'WOULD upload' : 'Uploaded'} ${stats.files} file(s) from ${local} → ${p}.`
-          if (stats.truncated || stats.files >= maxFiles) text += ` TRUNCATED (hit maxFiles=${maxFiles} cap; raise maxFiles and re-run).`
-          if (stats.skippedUnchanged) text += ` ${stats.skippedUnchanged} unchanged.`
-          if (stats.skippedLarge) text += ` ${stats.skippedLarge} too large (over ${config.maxFileBytes} bytes).`
-          if (stats.staleLocal) text += ` ${stats.staleLocal} local entries gone remotely (kept remotely; use rw_remove to mirror deletions).`
-          if (stats.conflicts.length) {
-            text += `\n⚠ ${stats.conflicts.length} conflict(s), NOT overwritten:`
-            for (const c of stats.conflicts.slice(0, 10)) text += `\n  ${c.path} — ${c.reason}`
-            if (stats.conflicts.length > 10) text += `\n  … and ${stats.conflicts.length - 10} more`
-            text += '\n(use force=true to override)'
-          }
-          return { text }
-        }
-        if (args.async) {
-          const t = tasks.start('push', `push ${p}`, () => runWorkspaceTransfer(local, b.mapping, b.syncFile, runPush))
-          return { text: `push started in background: taskId=${t.id} (GET /dsh-remote/task?id=${t.id} for progress)` }
-        }
-        return runWorkspaceTransfer(local, b.mapping, b.syncFile, runPush)
-      },
-    }),
+    })),
 
     defineTool({
       name: 'rw_local_list_dir',
@@ -3565,7 +3507,7 @@ export async function apply(ctx, config) {
     },
     ...createFsRoutes({
       sendJson, readBody, resolveRequestBinding, decodeBuf, encodeText, audit, config, mirrorDirFor,
-      ignoreMatcher, runWorkspaceTransfer,
+      ignoreMatcher, runWorkspaceTransfer, trackTransfer,
     }),
 
     // Embedded terminal (P1): one host-owned PTY session per machine, polled.
@@ -3685,11 +3627,21 @@ export async function apply(ctx, config) {
     },
     {
       kind: 'exact',
+      path: '/dsh-remote/transfer-progress',
+      handler: async (req, res) => {
+        if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' })
+        const id = new URL(req.url, 'http://localhost').searchParams.get('id')
+        res.setHeader?.('Cache-Control', 'no-store')
+        return sendJson(res, 200, { progress: transfers.get(id) || null })
+      },
+    },
+    {
+      kind: 'exact',
       path: '/dsh-remote/sync-workspace',
       handler: async (req, res) => {
         if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' })
         try {
-          const { sessionId, direction } = parseJsonObject(await readBody(req))
+          const { sessionId, direction, transferId } = parseJsonObject(await readBody(req))
           const operation = direction === 'pull' ? 'rw_sync' : direction === 'push' ? 'rw_push' : ''
           if (!operation || typeof sessionId !== 'string' || !sessionId) {
             return sendJson(res, 400, { error: 'Choose a remote session and a sync direction.' })
@@ -3700,8 +3652,16 @@ export async function apply(ctx, config) {
           const exec = { agent: { session } }
           const b = requireBinding(exec, operation)
           if (direction === 'push') requireRemoteSandbox(exec, 'write', { tool: operation, path: b.ws })
-          const result = await tools.find(tool => tool.name === operation).execute({}, exec)
-          return sendJson(res, 200, { ok: true, text: result.text })
+          return await trackTransfer(transferId, async progress => {
+            let summary
+            exec.onTransferProgress = progress
+            exec.onTransferResult = stats => {
+              summary = { files: stats.files, bytes: stats.bytes, failed: stats.errors.length, skipped: stats.skippedLarge }
+            }
+            const result = await tools.find(tool => tool.name === operation).execute({}, exec)
+            const ok = !summary.failed && !summary.skipped
+            return sendJson(res, 200, { ok, text: result.text, ...summary })
+          })
         } catch (error) {
           return sendJson(res, error.httpStatus || 500, { error: error.message })
         }
