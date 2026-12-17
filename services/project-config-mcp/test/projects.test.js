@@ -1,0 +1,114 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createProjectConfigServer } from '../server.js'
+import { data, validate } from '../lib/assets.js'
+import { digest, unpack } from '../lib/packages.js'
+import { migrate } from '../migrate.js'
+const zip = readFileSync(new URL('../../../examples/cpp-code-review.zip', import.meta.url))
+const pkg = unpack(zip.toString('base64'))
+const skill = {
+  id: 'review',
+  name: 'review',
+  folder: 'cpp',
+  type: 'Skill',
+  paths: [...pkg.files.keys()],
+  content: pkg.content,
+  zip: zip.toString('base64'),
+}
+async function setup(t) {
+  const dataDir = mkdtempSync(join(tmpdir(), 'studio-'))
+  const s = await createProjectConfigServer({
+    host: '127.0.0.1',
+    port: 0,
+    dataDir,
+    adminToken: 'admin',
+    readToken: 'read',
+  })
+  t.after(async () => {
+    await s.close()
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+  async function req(path, body, token = 'admin', expected = 200) {
+    const response = await fetch(s.url + '/api/' + path, {
+      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      method: body ? 'POST' : 'GET',
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    const b = Buffer.from(await response.arrayBuffer())
+    assert.equal(response.status, expected, b.toString().slice(0, 120))
+    return JSON.parse(b)
+  }
+  const admin = (path, body, status) => req('admin/projects' + path, body, 'admin', status)
+  const read = (path, status) => req('v2/projects' + path, null, 'read', status)
+  return { admin, read, req, dataDir }
+}
+test('isolated drafts, tokens, stale writes and immutable publications', async (t) => {
+  const { req, admin, read } = await setup(t)
+  await req('admin/projects', null, 'read', 401)
+  await req('v2/projects', null, 'invalid', 401)
+  const p = await admin('', { name: 'P' }, 201),
+    path = '/' + p.id
+  assert.deepEqual(p.assets, [])
+  assert.deepEqual((await read('')).projects, [])
+  await admin(path + '/assets', { revision: 1, assets: [...data, skill] })
+  await admin(path + '/publish', { revision: 1 }, 409)
+  const v = await admin(path + '/publish', { revision: 2 })
+  assert.equal((await admin(path + '/publish', { revision: 2 })).revision, 1)
+  const cat = await read(path + '/objects/' + v.sha)
+  assert.equal(cat.assets.find((a) => a.id === 'review').files.length, skill.paths.length)
+  assert.ok(!JSON.stringify(cat).includes('base64') && !JSON.stringify(cat).includes(data[0].content))
+  await admin(path + '/assets', { revision: 2, assets: [] })
+  assert.equal((await read(path + '/manifest')).revision, 1)
+  assert.equal((await admin(path + '/publish', { revision: 3 })).revision, 2)
+  assert.equal((await read(path + '/objects/' + v.sha)).revision, 1)
+  assert.equal((await admin(path + '/releases')).releases.length, 2)
+  const other = await admin('', { name: 'Q' }, 201)
+  await admin('/' + other.id + '/publish', { revision: 1 })
+  await read('/' + other.id + '/objects/' + v.sha, 404)
+})
+test('copy traverses dependencies once and reassigns every identifier', async (t) => {
+  const { admin } = await setup(t)
+  const a = await admin('', { name: 'A', assets: data }, 201),
+    b = await admin('', { name: 'B' }, 201)
+  const body = { from: a.id, revision: 1, sourceRevision: 1, asset: 'design' }
+  await admin('/' + b.id + '/copy', { ...body, sourceRevision: 0 }, 409)
+  const result = await admin('/' + b.id + '/copy', body)
+  assert.equal(validate(result.assets).length, 7)
+  assert.ok(result.assets.every((x) => !x.auto && !data.some((a) => a.id === x.id)))
+  assert.equal((await admin('/' + a.id)).assets.length, data.length)
+})
+test('migration is draft-only and repeatable. Old archives are verified', async (t) => {
+  const { admin, read, dataDir } = await setup(t)
+  const original = JSON.stringify({
+    projects: [
+      { name: 'old', matchers: { localPaths: ['UNWANTED'] }, docs: [{ title: 'build', content: 'compile' }] },
+    ],
+  })
+  writeFileSync(join(dataDir, 'projects.json'), original)
+  const dir = join(dataDir, 'studio')
+  mkdirSync(join(dir, 'archives'), { recursive: true })
+  const { zip: _, ...meta } = skill
+  writeFileSync(join(dir, 'archives', digest(zip)), zip)
+  writeFileSync(join(dir, 'draft.json'), JSON.stringify({ assets: [{ ...meta, archive: digest(zip) }] }))
+  await migrate(dataDir)
+  assert.ok((await migrate(dataDir)).every((x) => x.startsWith('跳过')))
+  assert.deepEqual((await read('')).projects, [])
+  const drafts = await Promise.all((await admin('')).projects.map((p) => admin('/' + p.id)))
+  assert.equal(drafts.length, 2)
+  assert.equal(drafts.find((p) => p.name === 'old').assets[0].auto, false)
+  assert.ok(!JSON.stringify(drafts).includes('UNWANTED'))
+  assert.equal(drafts.find((p) => p.name !== 'old').assets[0].zip, skill.zip)
+  assert.equal(readFileSync(join(dataDir, 'projects.json'), 'utf8'), original)
+})
+test('reject invalid ZIP, inconsistent preview, bad refs and malformed projects', async (t) => {
+  const { admin } = await setup(t)
+  const invalid = Buffer.from(zip)
+  invalid[0] = 0
+  assert.throws(() => unpack(invalid.toString('base64')))
+  await admin('', { name: 'bad', assets: [{ ...skill, content: 'fake' }] }, 400)
+  await admin('', { name: 'bad', assets: data.filter((a) => a.id !== 'device') }, 400)
+  await admin('', { name: '   ' }, 400)
+})

@@ -1,4 +1,6 @@
-# DSH Studio 1.2.0-alpha.2 桌面联调
+# DSH Studio 1.2.0-alpha.2 桌面联调（历史版本）
+
+> 仅适用于旧版 MCP 服务。1.3.0-alpha.1 已移除相关接口，请勿在新版上运行此目录的旧脚本。请改用[当前安装步骤](../../README.md)和[新版验证说明](../../docs/studio/TESTING.md)。
 
 校验程序复用仓库中的项目配置服务，启动时创建临时项目。仅用于测试本机 DSH Desktop 调用项目 MCP 的过程。准备 Node.js 22.13+（建议 24）和已安装 DSH Studio 插件的 DSH Desktop。无需安装 npm 依赖。
 

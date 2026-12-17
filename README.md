@@ -4,10 +4,56 @@
 
 | 插件 / 服务 | 功能 |
 | --- | --- |
-| [DSH Studio 插件](plugins/software-workflow) | 在会话中选择 Agent、Context、Skill 和 Workflow，按版本缓存研发资产，支持独立的项目 MCP 预设。 |
+| [DSH Studio 插件](plugins/software-workflow) | 按项目选择专家、知识和技能，运行工作流，查看实际注入的上下文。 |
 | [远程工作区](plugins/dsh-remote) | 映射本地与 SSH 目录，支持后台全量上传、下载、取消及进度恢复。 |
-| [DSH Studio 后台](services/project-config-mcp) | 在同一页面管理项目配置与研发资产，预览 Skill ZIP、发布版本，并通过 MCP 提供项目查询。 |
+| [DSH Studio 后台](services/project-config-mcp) | 管理项目草稿、复制关联资产、预览 Skill ZIP，通过 HTTP v2 发布项目版本。 |
 
+## DSH Studio 1.3.0-alpha.1
+
+Workflow 插件和项目服务使用同一版本，适配 DSH `0.2.2-rc.5`。每个项目独立管理 Workflow、Agent、Context 和 Skill，修改先保存为草稿，发布后才对插件可见。建议使用 Node.js 24。
+
+> **从 1.2 升级时请同时更新插件和服务。** 新版使用 HTTP v2 接口，已移除旧项目 MCP 预设、全局资产同步和路径匹配。目录名 `project-config-mcp` 保留，方便沿用启动脚本。已有数据请先阅读下方迁移步骤。
+
+### 启动后台
+
+在仓库根目录执行以下命令。Windows 也可以双击 [Start-Studio.cmd](Start-Studio.cmd)。
+
+```sh
+node services/project-config-mcp/server.js
+```
+
+打开 [本机管理台](http://127.0.0.1:3900/)。默认监听 `0.0.0.0:3900`，未配置密钥时任何能访问后台的人均可编辑。仅在本机体验时可加 `--host 127.0.0.1`。多人部署请在启动前设置不同的 `ADMIN_TOKEN` 和 `READ_TOKEN`，插件只填读取密钥。每把读取密钥可查看全部已发布项目，项目划分不提供成员权限隔离。
+
+### 安装 Workflow 插件
+
+在仓库根目录使用 DSH Web 对应的 CLI 安装。已经通过 `file:` 安装旧版的用户，拉取源码后还需替换 profile 中的旧插件副本。
+
+```sh
+dsh plugin --profile web add file:./plugins/software-workflow
+dsh web
+```
+
+在「设置 → DSH Studio」启用插件，填写服务根地址和读取密钥，测试并保存。本机可填 `http://127.0.0.1:3900`，其他电脑请填写服务器实际 IP 或域名，无需追加 `/mcp`。Windows Desktop 请使用桌面端配套的插件管理方式。
+
+### 第一次使用
+
+1. 在后台创建项目。名称必填，简介只用于识别项目。无需填写用户本地目录或 SSH 路径。
+2. 在空项目的「项目概览 → 导入资产」选择 [gateway-demo.json](examples/gateway-demo.json)，确认后点击「发布版本」。导入会替换当前项目的全部草稿资产。单独上传 Skill 时，在 Skill 页面拖入 [cpp-code-review.zip](examples/cpp-code-review.zip)，可预览 Markdown、脚本和模板。
+3. 在 DSH 会话打开 Studio 菜单并选择项目。可以只选 Agent、只选 Skill，也可以组合选择 Context 和 Skill。Workflow 单独运行。新对话可以记住工作区的项目，各对话独立绑定版本与选择。
+4. 选择示例中的「C++ 开发专家」，勾选「开发者模式 · 查看上下文拼接」。发送前看「注入预览」，发送后在会话顶栏项目菜单查看「最近实际注入」。面板只展示 Studio 交给 DSH 的内容。Skill 文件正文在调用 `studio_read_skill` 时按需读取。
+
+[项目概览截图](docs/studio/project.png) · [开发者模式截图](docs/studio/context.png) · [插件与缓存说明](plugins/software-workflow/README.md) · [服务接口与配置](services/project-config-mcp/README.md) · [测试和验证范围](docs/studio/TESTING.md)
+
+### 迁移旧数据
+
+停止旧服务并备份整个数据目录。在仓库根目录执行以下命令，把两处示例路径换成同一个旧数据目录。使用仓库默认数据目录时，可以直接运行 `node services/project-config-mcp/migrate.js`，然后按上面的命令启动后台。
+
+```sh
+node services/project-config-mcp/migrate.js /path/to/old-data
+node services/project-config-mcp/server.js --data-dir /path/to/old-data
+```
+
+迁移工具保留原文件，只导入草稿，同名项目跳过。原全局资产会放入「旧版资产 · 待分配」，可从目标项目复制所需内容及其依赖。请检查资料中的路径和敏感信息，再按项目分别发布。原插件连接信息默认处于关闭状态，升级后需重新启用并保存。
 
 ## dsh-remote 0.1.14
 
@@ -22,25 +68,3 @@ dsh web
 
 - [Windows 桌面安装、升级、配置和排错](plugins/dsh-remote/README.md)
 - [测试范围、性能数据和代码入口](plugins/dsh-remote/TESTING.md)
-
-## DSH Studio 1.2.0-alpha.2
-
-建议使用 Node.js 24。Windows 可双击 `Start-Studio.cmd`。也可以在仓库根目录运行以下命令。
-
-```sh
-node services/project-config-mcp/server.js
-```
-
-服务默认监听 `0.0.0.0:3900`，局域网客户端请填写服务器的实际 IPv4 地址。管理后台与 MCP 默认均未启用鉴权，开放访问前请分别配置 `ADMIN_TOKEN` 和 `MCP_TOKEN`。仅在本机使用时，启动命令可加 `--host 127.0.0.1`。
-
-在本机打开 [DSH Studio](http://127.0.0.1:3900/)，确认草稿后点击「发布版本」。已有数据请先备份完整的 `DATA_DIR`，不要让多个服务同时写入同一目录。
-
-在仓库根目录使用 DSH 0.2.2-rc.1 的 Web 配置安装源码插件。
-
-```sh
-dsh plugin --profile web add file:./plugins/software-workflow
-```
-
-Desktop 请使用桌面应用配套的插件管理方式。普通 npm 版 CLI 不允许操作 `desktop` 配置。
-
-在 DSH 设置里启用 DSH Studio，填写服务器地址、端口和读取密钥，保存后同步资产。使用项目工具时请重启 DSH，在新对话中选择 **DSH Studio MCP** 预设。详见[插件说明](plugins/software-workflow/README.md)和 [Windows MCP 联调步骤](tools/check-dsh/README.md)。

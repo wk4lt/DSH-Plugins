@@ -1,0 +1,371 @@
+{
+  "version": 2,
+  "assets": [
+    {
+      "type": "Context",
+      "id": "product-a",
+      "name": "产品 A · 平台规范",
+      "content": "保持旧版接口兼容。用户数据仅在设备内处理，日志中的账号与密钥必须脱敏。",
+      "folder": "公共",
+      "auto": true
+    },
+    {
+      "type": "Context",
+      "id": "device",
+      "name": "子产品 B · 边缘网关",
+      "content": "Linux / C++17，内存预算 32 MB。设备闪存空间有限，禁止一次性加载全部日志。",
+      "folder": "B"
+    },
+    {
+      "type": "Context",
+      "id": "console",
+      "name": "子产品 C · 管理控制台",
+      "content": "Java 17 / Spring Boot。按租户隔离，导出文件 24 小时后清理。",
+      "folder": "C"
+    },
+    {
+      "type": "Agent",
+      "id": "req",
+      "name": "需求分析专家",
+      "content": "只拆解用户目标、边界和可验收的结果，保留尚未明确的问题。",
+      "folder": "公共",
+      "contexts": [
+        "product-a"
+      ],
+      "skills": [
+        "criteria"
+      ]
+    },
+    {
+      "type": "Agent",
+      "id": "arch-b",
+      "name": "网关架构专家",
+      "content": "评估设备内存与故障恢复。输出接口约定、数据流与异常处理。",
+      "folder": "B",
+      "contexts": [
+        "product-a",
+        "device"
+      ],
+      "skills": [
+        "stream"
+      ]
+    },
+    {
+      "type": "Agent",
+      "id": "arch-c",
+      "name": "平台架构专家",
+      "content": "按租户边界设计异步任务和下载授权。",
+      "folder": "C",
+      "contexts": [
+        "product-a",
+        "console"
+      ],
+      "skills": [
+        "async"
+      ]
+    },
+    {
+      "type": "Agent",
+      "id": "dev-b",
+      "name": "C++ 开发专家",
+      "content": "按已确认方案实现分块读取和资源释放，列出变更文件。",
+      "folder": "B",
+      "contexts": [
+        "product-a",
+        "device"
+      ],
+      "skills": [
+        "stream"
+      ]
+    },
+    {
+      "type": "Agent",
+      "id": "dev-c",
+      "name": "Java 开发专家",
+      "content": "按已确认方案实现任务队列，校验调用方租户身份。",
+      "folder": "C",
+      "contexts": [
+        "product-a",
+        "console"
+      ],
+      "skills": [
+        "async"
+      ]
+    },
+    {
+      "type": "Agent",
+      "id": "qa",
+      "name": "测试验证专家",
+      "content": "根据原始需求独立设计正向、异常和边界用例，检查实现遗漏。",
+      "folder": "公共",
+      "contexts": [
+        "product-a"
+      ],
+      "skills": [
+        "check"
+      ]
+    },
+    {
+      "type": "Skill",
+      "id": "criteria",
+      "name": "验收条件提取",
+      "content": "将目标拆成可复现的输入、操作和期望输出。",
+      "folder": "公共"
+    },
+    {
+      "type": "Skill",
+      "id": "stream",
+      "name": "C++ 代码审查",
+      "content": "---\nname: cpp-code-review\ndescription: 检查 C++ 代码中的资源释放、边界处理和并发风险。\n---\n# C++ 代码审查\n\n针对当前变更给出可复现的审查意见，优先定位影响稳定性的问题。\n\n## 审查步骤\n\n1. 根据 `references/checklist.md` 确定检查项。\n2. 遇到资源生命周期问题时，查阅 `references/ownership.md`。\n3. 用 `templates/report.md` 记录触发条件、影响和修复建议。\n\n## 交付要求\n\n- 每条问题都要标明文件路径和行号。\n- 区分已经确认的问题和仍需验证的假设。\n- 仅审查代码，不修改源文件。",
+      "folder": "B",
+      "zip": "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",
+      "paths": [
+        "cpp-code-review/SKILL.md",
+        "cpp-code-review/references/checklist.md",
+        "cpp-code-review/references/ownership.md",
+        "cpp-code-review/scripts/check.py",
+        "cpp-code-review/templates/report.md",
+        "cpp-code-review/assets/rules.json"
+      ]
+    },
+    {
+      "type": "Skill",
+      "id": "async",
+      "name": "异步任务",
+      "content": "先创建任务 ID，后台分页处理，下载前再次校验租户。",
+      "folder": "C"
+    },
+    {
+      "type": "Skill",
+      "id": "check",
+      "name": "边界验证",
+      "content": "至少覆盖空结果、正常数据、中途失败、重复请求。",
+      "folder": "公共"
+    },
+    {
+      "type": "Skill",
+      "id": "extra",
+      "name": "敏感信息检查",
+      "content": "追加检查：不允许在文件名和错误提示中泄露账号或密钥。",
+      "folder": "公共"
+    },
+    {
+      "type": "Workflow",
+      "id": "standard",
+      "name": "标准特性开发",
+      "content": "分析需求后提交设计。设计确认后开发，最后由独立测试专家验证。",
+      "folder": "B",
+      "steps": [
+        {
+          "title": "需求分析",
+          "agent": "req",
+          "inputs": [
+            "$task"
+          ],
+          "instruction": "提取目标和验收条件",
+          "output": "requirements.md",
+          "approval": false
+        },
+        {
+          "title": "方案设计",
+          "agent": "arch-b",
+          "inputs": [
+            "requirements.md"
+          ],
+          "instruction": "给出数据处理方案和异常处理策略",
+          "output": "design.md",
+          "approval": true
+        },
+        {
+          "title": "编码实现",
+          "agent": "dev-b",
+          "inputs": [
+            "design.md"
+          ],
+          "instruction": "列出实现改动及自检项",
+          "output": "changes.md",
+          "approval": false
+        },
+        {
+          "title": "测试验证",
+          "agent": "qa",
+          "inputs": [
+            "$task",
+            "changes.md"
+          ],
+          "instruction": "核对实现与原始需求，列出测试用例",
+          "output": "test-report.md",
+          "approval": false
+        }
+      ]
+    },
+    {
+      "type": "Workflow",
+      "id": "design",
+      "name": "独立方案设计",
+      "content": "完成分析和设计，用户确认后交付方案。",
+      "folder": "B",
+      "steps": [
+        {
+          "title": "需求分析",
+          "agent": "req",
+          "inputs": [
+            "$task"
+          ],
+          "instruction": "提取目标和验收条件",
+          "output": "requirements.md",
+          "approval": false
+        },
+        {
+          "title": "方案设计",
+          "agent": "arch-b",
+          "inputs": [
+            "requirements.md"
+          ],
+          "instruction": "给出数据处理方案和异常处理策略",
+          "output": "design.md",
+          "approval": true
+        }
+      ]
+    },
+    {
+      "type": "Workflow",
+      "id": "quick",
+      "name": "快速修改",
+      "content": "开发专家直接处理用户需求，再交由测试专家验证。",
+      "folder": "B",
+      "steps": [
+        {
+          "title": "编码实现",
+          "agent": "dev-b",
+          "inputs": [
+            "$task"
+          ],
+          "instruction": "列出实现改动及自检项",
+          "output": "changes.md",
+          "approval": false
+        },
+        {
+          "title": "测试验证",
+          "agent": "qa",
+          "inputs": [
+            "$task",
+            "changes.md"
+          ],
+          "instruction": "核对实现与原始需求，列出测试用例",
+          "output": "test-report.md",
+          "approval": false
+        }
+      ]
+    },
+    {
+      "type": "Workflow",
+      "id": "standard-c",
+      "name": "标准特性开发",
+      "content": "分析需求后提交设计。设计确认后开发，最后由独立测试专家验证。",
+      "folder": "C",
+      "steps": [
+        {
+          "title": "需求分析",
+          "agent": "req",
+          "inputs": [
+            "$task"
+          ],
+          "instruction": "提取目标和验收条件",
+          "output": "requirements.md",
+          "approval": false
+        },
+        {
+          "title": "方案设计",
+          "agent": "arch-c",
+          "inputs": [
+            "requirements.md"
+          ],
+          "instruction": "给出数据处理方案和异常处理策略",
+          "output": "design.md",
+          "approval": true
+        },
+        {
+          "title": "编码实现",
+          "agent": "dev-c",
+          "inputs": [
+            "design.md"
+          ],
+          "instruction": "列出实现改动及自检项",
+          "output": "changes.md",
+          "approval": false
+        },
+        {
+          "title": "测试验证",
+          "agent": "qa",
+          "inputs": [
+            "$task",
+            "changes.md"
+          ],
+          "instruction": "核对实现与原始需求，列出测试用例",
+          "output": "test-report.md",
+          "approval": false
+        }
+      ]
+    },
+    {
+      "type": "Workflow",
+      "id": "design-c",
+      "name": "独立方案设计",
+      "content": "完成分析和设计，用户确认后交付方案。",
+      "folder": "C",
+      "steps": [
+        {
+          "title": "需求分析",
+          "agent": "req",
+          "inputs": [
+            "$task"
+          ],
+          "instruction": "提取目标和验收条件",
+          "output": "requirements.md",
+          "approval": false
+        },
+        {
+          "title": "方案设计",
+          "agent": "arch-c",
+          "inputs": [
+            "requirements.md"
+          ],
+          "instruction": "给出数据处理方案和异常处理策略",
+          "output": "design.md",
+          "approval": true
+        }
+      ]
+    },
+    {
+      "type": "Workflow",
+      "id": "quick-c",
+      "name": "快速修改",
+      "content": "开发专家直接处理用户需求，再交由测试专家验证。",
+      "folder": "C",
+      "steps": [
+        {
+          "title": "编码实现",
+          "agent": "dev-c",
+          "inputs": [
+            "$task"
+          ],
+          "instruction": "列出实现改动及自检项",
+          "output": "changes.md",
+          "approval": false
+        },
+        {
+          "title": "测试验证",
+          "agent": "qa",
+          "inputs": [
+            "$task",
+            "changes.md"
+          ],
+          "instruction": "核对实现与原始需求，列出测试用例",
+          "output": "test-report.md",
+          "approval": false
+        }
+      ]
+    }
+  ]
+}

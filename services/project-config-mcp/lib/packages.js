@@ -1,39 +1,62 @@
-import {inflateRawSync,crc32} from 'node:zlib'
-import {createHash} from 'node:crypto'
+import { inflateRawSync, crc32 } from 'node:zlib'
+import { createHash } from 'node:crypto'
 
-export const digest=b=>createHash('sha256').update(b).digest('hex')
-function check(ok){if(!ok)throw Error('压缩包损坏、文件路径异常或超过解压限制')}
-const decode=b=>new TextDecoder('utf-8',{fatal:true}).decode(b)
+export const digest = (b) => createHash('sha256').update(b).digest('hex')
+function check(ok) {
+  if (!ok) throw Error('压缩包损坏、文件路径异常或超过解压限制')
+}
+const decode = (b) => new TextDecoder('utf-8', { fatal: true }).decode(b)
 
 // Never write archive paths to the filesystem. All storage keys are digests.
-export function unpack(zip){
- const b=Buffer.from(zip,'base64'),u16=p=>b.readUInt16LE(p),u32=p=>b.readUInt32LE(p)
- check(b.length<=16*1024*1024&&u32(0)===0x04034b50)
- let end=b.length-22
- while(end>=0&&u32(end)!==0x06054b50)end--
- check(end>=0&&end+22+u16(end+20)===b.length&&u32(end+4)===0&&u16(end+10)<=2048)
- const files=new Map(),start=u32(end+16)
- let pos=start,total=0
- for(let i=0;i<u16(end+10);i++){
-  check(u32(pos)===0x02014b50&&!(u16(pos+8)&1))
-  const method=u16(pos+10),crc=u32(pos+16),size=u32(pos+20),length=u32(pos+24),n=u16(pos+28),off=u32(pos+42)
-  const path=decode(b.subarray(pos+46,pos+46+n))
-  pos+=46+n+u16(pos+30)+u16(pos+32)
-  check(path.length<512&&!/[\\:\x00-\x1f]/.test(path)&&!path.replace(/\/$/,'').split('/').some(x=>!x||x==='.'||x==='..'))
-  check(u32(off)===0x04034b50&&u16(off+8)===method&&[0,8].includes(method))
-  const begin=off+30+u16(off+26)+u16(off+28)
-  check(begin+size<=start&&decode(b.subarray(off+30,off+30+u16(off+26)))===path)
-  if(path.endsWith('/')||path.startsWith('__MACOSX/')||path.endsWith('.DS_Store'))continue
-  total+=length
-  check(!files.has(path)&&length<=16*1024*1024&&total<=64*1024*1024)
-  const raw=b.subarray(begin,begin+size)
-  const bytes=method===0?raw:inflateRawSync(raw,{maxOutputLength:Math.max(length,1)})
-  check(bytes.length===length&&crc32(bytes)===crc)
-  files.set(path,bytes)
- }
- const entries=[...files.keys()].filter(p=>/^(?:[^/]+\/)?SKILL\.md$/.test(p))
- check(pos===end&&entries.length===1&&[...files.keys()].every(p=>p.startsWith(entries[0].slice(0,-8))))
- const entry=entries[0],content=decode(files.get(entry)).trim()
- check(content&&files.get(entry).length<=450000)
- return {files,entry,content}
+export function unpack(zip) {
+  const b = Buffer.from(zip, 'base64'),
+    u16 = (p) => b.readUInt16LE(p),
+    u32 = (p) => b.readUInt32LE(p)
+  check(b.length <= 16 * 1024 * 1024 && u32(0) === 0x04034b50)
+  let end = b.length - 22
+  while (end >= 0 && u32(end) !== 0x06054b50) end--
+  check(end >= 0 && end + 22 + u16(end + 20) === b.length && u32(end + 4) === 0 && u16(end + 10) <= 2048)
+  const files = new Map(),
+    start = u32(end + 16)
+  let pos = start,
+    total = 0
+  for (let i = 0; i < u16(end + 10); i++) {
+    check(u32(pos) === 0x02014b50 && !(u16(pos + 8) & 1))
+    const method = u16(pos + 10),
+      crc = u32(pos + 16),
+      size = u32(pos + 20),
+      length = u32(pos + 24),
+      n = u16(pos + 28),
+      off = u32(pos + 42)
+    const path = decode(b.subarray(pos + 46, pos + 46 + n))
+    pos += 46 + n + u16(pos + 30) + u16(pos + 32)
+    check(
+      path.length < 512 &&
+        !/[\\:\x00-\x1f]/.test(path) &&
+        !path
+          .replace(/\/$/, '')
+          .split('/')
+          .some((x) => !x || x === '.' || x === '..'),
+    )
+    check(u32(off) === 0x04034b50 && u16(off + 8) === method && [0, 8].includes(method))
+    const begin = off + 30 + u16(off + 26) + u16(off + 28)
+    check(begin + size <= start && decode(b.subarray(off + 30, off + 30 + u16(off + 26))) === path)
+    if (path.endsWith('/') || path.startsWith('__MACOSX/') || path.endsWith('.DS_Store')) continue
+    total += length
+    check(!files.has(path) && length <= 16 * 1024 * 1024 && total <= 64 * 1024 * 1024)
+    const raw = b.subarray(begin, begin + size)
+    const bytes = method === 0 ? raw : inflateRawSync(raw, { maxOutputLength: Math.max(length, 1) })
+    check(bytes.length === length && crc32(bytes) === crc)
+    files.set(path, bytes)
+  }
+  const entries = [...files.keys()].filter((p) => /^(?:[^/]+\/)?SKILL\.md$/.test(p))
+  check(
+    pos === end &&
+      entries.length === 1 &&
+      [...files.keys()].every((p) => p.startsWith(entries[0].slice(0, -8))),
+  )
+  const entry = entries[0],
+    content = decode(files.get(entry)).trim()
+  check(content && files.get(entry).length <= 450000)
+  return { files, entry, content }
 }
