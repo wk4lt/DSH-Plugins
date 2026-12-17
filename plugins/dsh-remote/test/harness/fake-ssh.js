@@ -270,6 +270,7 @@ export async function startFakeSsh(opts = {}) {
         session.on('env', (acceptEnv) => { try { acceptEnv() } catch { /* optional */ } })
         session.on('exec', (acceptExec, rejectExec, info) => {
           const stream = acceptExec()
+          if (opts.onBinaryExec?.(info.command, stream)) return
           const res = answerExec(info.command)
           if (res.stdout) stream.write(res.stdout)
           if (res.stderr) stream.stderr.write(res.stderr)

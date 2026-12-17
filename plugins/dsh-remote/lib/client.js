@@ -327,6 +327,10 @@ window.__ModuleLoader__.load({
         'transfer.scan': '正在扫描，已发现 {count} 个文件',
         'transfer.failed': '{count} 项失败',
         'transfer.wait': '正在准备传输…',
+        'transfer.cancel': '取消传输',
+        'transfer.stopping': '正在取消…',
+        'transfer.unknown': '未找到任务，结果未知。请检查目标目录后再操作。',
+        'transfer.reconnect': '正在重新查询后台任务，请勿重复覆盖。',
         'transfer.done': '100% · 已完成 · {count} 个文件 · {size}',
         'transfer.hint': '直接覆盖目标端同名文件，保留目标端独有文件。',
         'explorer.loading': '加载中…',
@@ -607,6 +611,10 @@ window.__ModuleLoader__.load({
         'transfer.scan': 'Scanning · {count} files found',
         'transfer.failed': '{count} failed',
         'transfer.wait': 'Preparing transfer…',
+        'transfer.cancel': 'Cancel transfer',
+        'transfer.stopping': 'Cancelling…',
+        'transfer.unknown': 'Task not found. Verify the destination before retrying.',
+        'transfer.reconnect': 'Reconnecting to the transfer. Do not submit again.',
         'transfer.done': '100% · Complete · {count} files · {size}',
         'transfer.hint': 'Overwrites matching files. Keeps destination-only files.',
         'explorer.loading': 'Loading…',
@@ -770,7 +778,7 @@ window.__ModuleLoader__.load({
         signal?.throwIfAborted()
         return {}
       })
-      if (!res.ok) throw new Error(trHostError((data && (data.error || data.message))) || 'HTTP ' + res.status)
+      if (!res.ok) throw Object.assign(new Error(trHostError((data && (data.error || data.message))) || 'HTTP ' + res.status), {httpStatus:res.status})
       return data
     }
 
@@ -2323,12 +2331,12 @@ window.__ModuleLoader__.load({
     function transferStatus(p) {
       if (!p) return null
       const active = p.phase === 'transfer'
-      const ratio = active ? (p.totalBytes ? p.bytes / p.totalBytes : p.done / p.total) : 0
-      const percent = active && p.done === p.total && !p.failed ? 100 : Math.min(99, Math.floor(ratio * 100))
+      const ratio = active ? (p.totalBytes ? p.bytes / p.totalBytes : p.done / Math.max(1,p.total)) : 0
+      const percent = Math.min(99, Math.floor(ratio * 100))
       const title = active ? tr(p.upload ? 'session.push' : 'session.pull') + ' · ' + percent + '%'
         : p.phase === 'scan' ? tr('transfer.scan', { count: p.total }) : tr('transfer.wait')
       return h('div', { role: 'status', style: { padding: '8px 10px', minWidth: 0, fontSize: 12, fontVariantNumeric: 'tabular-nums' } },
-        h('strong', null, title),
+        h('strong', null, title + (p.method ? ' · ' + p.method : '')),
         h('progress', { max: 100, value: active ? percent : undefined, 'aria-label': title,
           style: { display: 'block', width: '100%', height: 10, margin: '6px 0', accentColor: '#248863' } }),
         active ? h('div', null, p.done + ' / ' + p.total + ' · ' + formatBytes(p.bytes) + ' / ' + formatBytes(p.totalBytes) + ' · ' + formatBytes(p.speed) + '/s',
@@ -2372,29 +2380,100 @@ window.__ModuleLoader__.load({
     // This seat is session-scoped, so the owner hands the entry its `sessionId`
     // (exactly like the shipped "open in app" utility) and the chip needs
     // nothing from the sidebar.
-    function RemoteSessionChip(props) {
-      const transfer = useTransfer()
-      const m = useSessionMirror(props.sessionId, props.useSessions)
-      const [open, setOpen] = React.useState(false)
-      const [pending, setPending] = React.useState(false)
-      const [message, setMessage] = React.useState(null)
-      if (!m) return null
-      const target = mirrorTarget(m)
-      const sync = async direction => {
-        setPending(true); setMessage(null)
+    // A dropped acknowledgement is ambiguous. Reconcile by ID, never resend the POST.
+    function useWorkspaceJob(sessionId) {
+      const [job, setJob] = React.useState(null)
+      const [warning, warn] = React.useState('')
+      const timer = React.useRef(null)
+      const generation = React.useRef(0)
+      const busy = React.useRef(false)
+      const running = j => ['running','cancelling','starting'].includes(j?.status)
+      const reset = () => {
+        clearInterval(timer.current)
+        timer.current = null
+        busy.current = false
+        return ++generation.current
+      }
+      React.useEffect(() => { setJob(null);warn('');return () => { reset() } }, [sessionId])
+      function monitor(seq, id, immediate) {
+        let misses = 0
+        const poll = async () => {
+          if (seq !== generation.current || busy.current) return
+          busy.current = true
+          try {
+            const query = '?sessionId=' + encodeURIComponent(sessionId) + (id ? '&id=' + id : '')
+            const {job: next} = await api('GET','/dsh-remote/workspace-job'+query, null, AbortSignal.timeout(10000))
+            if (seq !== generation.current) return
+            if (next === undefined) throw Error('missing job state')
+            if (!next && id && ++misses < 3) return
+            warn(!next && id ? tr('transfer.unknown') : '')
+            setJob(next || null)
+            if (!running(next)) reset()
+            else id=next.id
+          } catch {
+            if (seq === generation.current) warn(tr('transfer.reconnect'))
+          } finally { if (seq === generation.current) busy.current=false }
+        }
+        timer.current = setInterval(poll, 600)
+        if (immediate) return poll()
+      }
+      async function start(direction) {
+        const seq=reset()
+        const id=Array.from(crypto.getRandomValues(new Uint8Array(16)), b=>b.toString(16).padStart(2,'0')).join('')
+        warn('')
+        setJob({id,sessionId,direction,status:'starting',progress:{phase:'waiting'}})
         try {
-          const result = await transfer.run('/dsh-remote/sync-workspace', { sessionId: props.sessionId, direction })
-          setMessage(result.ok
-            ? { text: tr('transfer.done', { count: result.files, size: formatBytes(result.bytes) }) }
-            : { text: result.text, failed: true })
-        } catch (error) {
-          setMessage({ text: error.message, failed: true })
-        } finally {
-          setPending(false)
+          const response=await api('POST','/dsh-remote/sync-workspace',
+            {sessionId,direction,transferId:id,background:true},AbortSignal.timeout(15000))
+          if (seq!==generation.current) return
+          if (!response.job && typeof response.ok !== 'boolean') return monitor(seq,id,true)
+          const next=response.job || {status:response.ok?'done':'failed',result:response}
+          setJob(next)
+          if (running(next)) monitor(seq,id,false)
+        } catch(error) {
+          if (seq!==generation.current) return
+          if (error.httpStatus && error.httpStatus < 500 && error.httpStatus !== 408) {
+            setJob(null)
+            warn(error.message)
+          } else {
+            warn(tr('transfer.reconnect'))
+            return monitor(seq,id,true)
+          }
         }
       }
+      async function cancel() {
+        const seq=reset()
+        try {
+          const {job:next}=await api('POST','/dsh-remote/workspace-job',
+            {action:'cancel',sessionId,id:job.id},AbortSignal.timeout(10000))
+          if(seq!==generation.current)return
+          setJob(next)
+        } catch(error) { if(seq===generation.current)warn(error.message) }
+        if(seq===generation.current)monitor(seq,job.id,true)
+      }
+      const pending=running(job)
+      const receipt=job?.result
+      return {
+        start, pending,
+        show:()=>monitor(reset(),job?.id && pending?job.id:'',true),
+        cancel:pending && settingsButton(job.status==='cancelling'?tr('transfer.stopping'):tr('transfer.cancel'), cancel, job.status!=='running'),
+        status:h(React.Fragment,null,
+          warning && h('p',{role:'alert'},warning),
+          pending && transferStatus({...job.progress,upload:job.direction==='push'}),
+          job && !pending && h('pre',{role:receipt?.ok?'status':'alert',style:{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}},
+            receipt?.ok ? tr('transfer.done',{count:receipt.files,size:formatBytes(receipt.bytes)})+(receipt.method?' · '+receipt.method:'')
+            : job.error || receipt?.text || tr('transfer.unknown')))
+      }
+    }
+
+    function RemoteSessionChip(props) {
+      const transfer = useWorkspaceJob(props.sessionId)
+      const m = useSessionMirror(props.sessionId, props.useSessions)
+      const [open,setOpen] = React.useState(false)
+      if (!m) return null
+      const target=mirrorTarget(m)
       return h(React.Fragment, null, h('button', {
-        type: 'button', onClick: () => { setMessage(null); setOpen(true) },
+        type: 'button', onClick: () => { setOpen(true); transfer.show() },
         'data-dsh-remote-chip': '',
         className: 'dsh-rw-pill is-ok',
         title: tr('session.remoteHover', { target }) + (m.remotePath ? '\n' + m.remotePath : ''),
@@ -2407,16 +2486,16 @@ window.__ModuleLoader__.load({
         React.createElement('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, target),
       ), open ? h(SettingsEditor, {
         title: tr('session.workspace'),
-        close: () => { if (!pending) setOpen(false) },
+        close: () => { setOpen(false) },
         footer: h(React.Fragment, null,
-          settingsButton(tr('session.pull'), () => sync('pull'), pending),
-          settingsButton(tr('session.push'), () => sync('push'), pending)),
+          transfer.cancel,
+          settingsButton(tr('session.pull'), () => transfer.start('pull'), transfer.pending),
+          settingsButton(tr('session.push'), () => transfer.start('push'), transfer.pending)),
       },
         h('p', { style: { overflowWrap: 'anywhere' } }, tr('session.remotePath'), ' ', h('code', null, target, ' ', m.remotePath)),
         h('p', { style: { overflowWrap: 'anywhere' } }, tr('session.localPath'), ' ', h('code', null, m.localPath || m.dir)),
         h('p', { style: { fontSize: 12 } }, tr('transfer.hint')),
         transfer.status,
-        message ? h('pre', { role: message.failed ? 'alert' : 'status', style: { whiteSpace: 'pre-wrap' } }, message.text) : null,
       ) : null)
     }
 

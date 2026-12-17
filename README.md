@@ -5,9 +5,23 @@
 | 插件 / 服务 | 功能 |
 | --- | --- |
 | [DSH Studio 插件](plugins/software-workflow) | 在会话中选择 Agent、Context、Skill 和 Workflow，按版本缓存研发资产，支持独立的项目 MCP 预设。 |
-| [远程工作区](plugins/dsh-remote) | 将已有本地工作区绑定到 SSH 服务器目录，复用同步、远程执行和日志读取。 |
+| [远程工作区](plugins/dsh-remote) | 映射本地与 SSH 目录，支持后台全量上传、下载、取消及进度恢复。 |
 | [DSH Studio 后台](services/project-config-mcp) | 在同一页面管理项目配置与研发资产，预览 Skill ZIP、发布版本，并通过 MCP 提供项目查询。 |
 
+
+## dsh-remote 0.1.14
+
+本版针对 **DSH 0.2.2-rc.5**。在仓库根目录使用以下命令安装 Web 插件。
+
+```sh
+dsh plugin --profile web add file:./plugins/dsh-remote
+dsh web
+```
+
+选择远程工作区并映射到本地目录，从会话顶部的主机菜单发起全量传输。**同名文件直接覆盖，目标端独有文件保留。** 远端支持 Python 3.7+ 和所需标准库时使用 Tar + gzip 流，否则回退到 SFTP。可以关闭面板后重新查看进度，连接异常时先查询任务结果，避免重复覆盖。
+
+- [Windows 桌面安装、升级、配置和排错](plugins/dsh-remote/README.md)
+- [测试范围、性能数据和代码入口](plugins/dsh-remote/TESTING.md)
 
 ## DSH Studio 1.2.0-alpha.2
 

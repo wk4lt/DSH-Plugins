@@ -66,7 +66,7 @@ export function compileIgnore(patterns) {
     }
     rules.push({ re, dirOnly })
   }
-  return function isIgnored(relPath, isDir) {
+  function isIgnored(relPath, isDir) {
     const rel = String(relPath || '').replace(/^\/+/, '').replace(/\\/g, '/')
     if (!rel) return false
     for (const r of rules) {
@@ -74,6 +74,9 @@ export function compileIgnore(patterns) {
     }
     return false
   }
+  // Send only generated regular expressions, never executable user input.
+  isIgnored.sources = rules.map(r => r.re.source)
+  return isIgnored
 }
 
 /** Built-in defaults: never pull/push these into/from a mirror. */

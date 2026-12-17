@@ -9,7 +9,7 @@
 //   • JSON endpoints the client settings page + sidebar use over the harness
 //     `webServer` (machines / ls / read / write / fs / forwards / task / audit /
 //     ssh-config / local-pick / …),
-//   • local mirror of the remote workspace (explicit full SFTP transfers),
+//   • local mirror of the remote workspace (explicit full transfers),
 //   • optional OS-keychain password storage, command audit log, TOFU host keys.
 //
 // The engine (path guard + shell quoting + ssh pool + exec) keeps the proven
@@ -37,7 +37,8 @@ import { listAliases, sshConfigPath, readSshConfigText, sshAliasTarget, resolveL
 import { ensurePrivateSshConfig } from './private-ssh-config.cjs'
 import { createRemoteFileReference, installFileReferenceOverlay, DEFAULT_EXCLUDED_DIRECTORIES } from './file-reference.js'
 import { getSecret, deleteSecret, platformBackend, persistPassword } from './credential.js'
-import { transferTree } from './sync.js'
+import { transferWorkspace } from './archive-transfer.js'
+import { TransferJobs } from './transfer-jobs.js'
 import { createInstructionIndex, formatInstructionIndex } from './instructions.js'
 import { resolveExecTimeout, formatExecResult, startExecJob, execWithOptionalPromotion } from './exec-job.js'
 import { createInjectionTracker, refreshTouched, buildInstructionMessage, pickUserMessageFactory, loadBundledUserMessageFactory } from './instructions-dynamic.js'
@@ -136,6 +137,9 @@ export const Config = z.object({
   shell: z.string().default(''),
   /** Per-command timeout. */
   commandTimeoutMs: z.number().step(1).min(1000).default(20000),
+  /** Try a tar.gz stream for explicit whole-workspace copies. */
+  archiveTransfer: z.boolean().default(true),
+  transferIdleMs: z.number().step(1).min(1000).default(180000),
   /** SSH connection establishment timeout. */
   connectTimeoutMs: z.number().step(1).min(1000).default(15000),
   /** Hard ceiling on collected remote output per call. */
@@ -959,6 +963,8 @@ export async function apply(ctx, config) {
     return target
   }
   // One opaque client token per live request. Drop progress on completion.
+  const jobs = new TransferJobs()
+  ctx.effect(() => () => jobs.dispose(), 'dsh-remote.transfer-jobs')
   const transfers = new Map()
   const trackTransfer = async (id, operation) => {
     if (!id) return operation(() => {})
@@ -1843,7 +1849,9 @@ export async function apply(ctx, config) {
           : b.mirrorDir || mirrorDirFor(b.ws, b.host, b.username, b.port)
         if (upload && !existsSync(local)) throw new Error('Missing local workspace: ' + local)
         const run = () => runWorkspaceTransfer(local, b.mapping, b.fingerprint, async () => {
-          const stats = await transferTree(await b.pool.sftp(), b.ws, local, {
+          const stats = await transferWorkspace(b.pool, b.ws, local, {
+            signal: exec.transferSignal || (args.async ? undefined : exec.signal),
+            fast: config.archiveTransfer, idleMs: config.transferIdleMs,
             upload, dryRun: !!args.dryRun, maxFileBytes: config.maxFileBytes,
             isIgnored: ignoreMatcher(b.ws), progress: exec.onTransferProgress,
           })
@@ -1854,7 +1862,7 @@ export async function apply(ctx, config) {
             lines.push(stats.errors.length + ' error(s)')
             for (const e of stats.errors.slice(0, 10)) lines.push(e.path + ' — ' + e.reason)
           }
-          if (!args.dryRun && !upload) {
+          if (!args.dryRun && !upload && !exec.transferSignal?.aborted) {
             try { await instructionIndex.refresh({ pool: b.pool, ws: b.ws, mirrorDir: local, writeMirror: false, force: true }) } catch { /* best effort */ }
           }
           exec.onTransferResult?.(stats)
@@ -3637,11 +3645,31 @@ export async function apply(ctx, config) {
     },
     {
       kind: 'exact',
+      path: '/dsh-remote/workspace-job',
+      handler: async (req, res) => {
+        try {
+          res.setHeader?.('Cache-Control', 'no-store')
+          const q = new URL(req.url, 'http://localhost').searchParams
+          if (req.method === 'GET') {
+            return sendJson(res, 200, {job:jobs.get(q.get('sessionId'),q.get('id'))})
+          }
+          if (req.method !== 'POST') return sendJson(res, 405, {error:'method not allowed'})
+          const {sessionId,id,action}=parseJsonObject(await readBody(req))
+          if (action !== 'cancel') return sendJson(res, 400, {error:'invalid action'})
+          const job=jobs.cancel(sessionId,id)
+          return sendJson(res, job?200:404, job?{job}:{error:'传输任务已失效'})
+        } catch (error) {
+          return sendJson(res,400,{error:error.message})
+        }
+      },
+    },
+    {
+      kind: 'exact',
       path: '/dsh-remote/sync-workspace',
       handler: async (req, res) => {
         if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' })
         try {
-          const { sessionId, direction, transferId } = parseJsonObject(await readBody(req))
+          const { sessionId, direction, transferId, background } = parseJsonObject(await readBody(req))
           const operation = direction === 'pull' ? 'rw_sync' : direction === 'push' ? 'rw_push' : ''
           if (!operation || typeof sessionId !== 'string' || !sessionId) {
             return sendJson(res, 400, { error: 'Choose a remote session and a sync direction.' })
@@ -3652,16 +3680,22 @@ export async function apply(ctx, config) {
           const exec = { agent: { session } }
           const b = requireBinding(exec, operation)
           if (direction === 'push') requireRemoteSandbox(exec, 'write', { tool: operation, path: b.ws })
-          return await trackTransfer(transferId, async progress => {
+          const run = async (progress, signal) => {
             let summary
+            exec.transferSignal = signal
             exec.onTransferProgress = progress
             exec.onTransferResult = stats => {
-              summary = { files: stats.files, bytes: stats.bytes, failed: stats.errors.length, skipped: stats.skippedLarge }
+              summary = { files: stats.files, bytes: stats.bytes, failed: stats.errors.length, skipped: stats.skippedLarge, method: stats.method }
             }
             const result = await tools.find(tool => tool.name === operation).execute({}, exec)
-            const ok = !summary.failed && !summary.skipped
-            return sendJson(res, 200, { ok, text: result.text, ...summary })
-          })
+            return { ok: !summary.failed && !summary.skipped, text: result.text, ...summary }
+          }
+          if (background === true) {
+            const job = jobs.start({ sessionId, direction, id: transferId, local: b.mirrorDir || cwd }, run)
+            return sendJson(res, 202, { job })
+          }
+          // Retain the synchronous contract for clients installed before 0.1.14.
+          return await trackTransfer(transferId, async progress => sendJson(res, 200, await run(progress)))
         } catch (error) {
           return sendJson(res, error.httpStatus || 500, { error: error.message })
         }

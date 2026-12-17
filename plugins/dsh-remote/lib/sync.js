@@ -11,7 +11,7 @@ function alignMtime(local, remoteStat) {
 
 const usableLocalName = name => !!name && name !== '.' && name !== '..'
   && !/[\/\\\x00]/.test(name)
-  && (process.platform !== 'win32' || !/[<>:"|?*]|[ .]$/.test(name))
+  && (process.platform !== 'win32' || !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) && !/[<>:"|?*]|[ .]$/.test(name))
 
 function localEntryMatches(local, directory) {
   try {
@@ -64,7 +64,7 @@ async function remoteEntry(sftp, name) {
 // Scan once for totals, including empty directories. No destination content reads.
 export async function transferTree(sftp, remoteDir, localDir, {
   upload = false, dryRun = false, maxFileBytes = 0, isIgnored = () => false,
-  workspaceRoot = remoteDir, progress = () => {},
+  workspaceRoot = remoteDir, progress = () => {}, signal,
 } = {}) {
   const stats = { files: 0, bytes: 0, skippedLarge: 0, errors: [] }
   const files = []
@@ -73,6 +73,7 @@ export async function transferTree(sftp, remoteDir, localDir, {
   const error = (path, e) => stats.errors.push({ path, reason: e.message || String(e), code: e.code })
   localDownloadPath(localDir, '', true)
   for (const { local, remote } of dirs) {
+    signal?.throwIfAborted()
     progress({ phase: 'scan', total: files.length, current: remote })
     try {
       if (!dryRun && upload && remote !== remoteDir) {
@@ -117,7 +118,7 @@ export async function transferTree(sftp, remoteDir, localDir, {
     failed: stats.errors.length, speed: Math.round(bytes * 1000 / Math.max(1, Date.now() - started)),
   })
   async function worker() {
-    while (next < files.length) {
+    while (next < files.length && !signal?.aborted) {
       const { lp, rp, st, rel } = files[next++]
       let offset = 0
       const step = transferred => {
@@ -145,5 +146,6 @@ export async function transferTree(sftp, remoteDir, localDir, {
     }
   }
   await Promise.all(Array.from({ length: Math.min(files.length, 4) }, worker))
+  signal?.throwIfAborted()
   return stats
 }

@@ -1,3 +1,4 @@
+import { binaryChannel } from './binary-channel.js'
 // dsh-remote — the "system OpenSSH" SSH backend (issue #51).
 //
 // ## Why this exists
@@ -676,6 +677,16 @@ export class SystemOpenSshPool {
       }
       return this._runSsh(['--', this.destination(), String(command)], { timeoutMs, signal: opts.signal, onData: opts.onData })
     })
+  }
+
+  async openTransfer(command, signal) {
+    const secret = await this._resolveSecret()
+    signal.throwIfAborted()
+    const args = [...baseSshArgs(this._argConfig(), { forSecret: !!secret }), '-T', '--', this.destination(), command]
+    const child = spawn(resolveSshBinary(this.config), args, {
+      stdio: ['pipe','pipe','pipe'], windowsHide: true, env: secret ? askpassEnv(secret) : undefined,
+    })
+    return binaryChannel(child, child.stdin, child.stdout, child.stderr, () => child.kill())
   }
 
   /** Open a fresh `ssh -s <dest> sftp` session and its ssh2 SFTP engine. */

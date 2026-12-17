@@ -1,3 +1,4 @@
+import { binaryChannel } from './binary-channel.js'
 // Persistent SSH/SFTP connection pool (one identity → one live client).
 import ssh2 from 'ssh2'
 import { readFileSync } from 'node:fs'
@@ -223,6 +224,7 @@ export class ActivePool {
   }
   connect() { return this.delegate.connect() }
   exec(cmd, opts) { return this.delegate.exec(cmd, opts) }
+  openTransfer(command, signal) { return this.delegate.openTransfer(command, signal) }
   sftp() { return this.delegate.sftp() }
   shell(opts) { return this.delegate.shell(opts) }
   detect() { return this.delegate.detect() }
@@ -630,6 +632,22 @@ export class SshPool {
         })
       }
       return this._execRaw(command, opts)
+    })
+  }
+
+  async openTransfer(command, signal) {
+    const client = await this.connect()
+    signal.throwIfAborted()
+    return new Promise((resolve, reject) => {
+      const abort = () => reject(signal.reason)
+      signal.addEventListener('abort', abort, { once: true })
+      client.exec(command, { pty: false }, (error, channel) => {
+        signal.removeEventListener('abort', abort)
+        if (error) return reject(error)
+        const io = binaryChannel(channel, channel, channel, channel.stderr, () => channel.close())
+        if (signal.aborted) io.stop()
+        else resolve(io)
+      })
     })
   }
 

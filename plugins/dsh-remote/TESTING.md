@@ -1,0 +1,44 @@
+# dsh-remote 0.1.14 验证记录
+
+本次基线为 DSH Web 0.2.2-rc.5、Node.js 24 和 Linux。没有连接用户的内网服务器，也未在 Windows Desktop 上实测。
+
+## 维护入口
+
+| 文件 | 负责内容 |
+| --- | --- |
+| [client.js](lib/client.js) | 会话顶部主机菜单，提交、查询和取消工作区传输。侧边栏单文件下载仍用原流程 |
+| [index.js](lib/index.js) | 会话绑定、目录映射校验、工作区写入检查、任务路由和模型工具 |
+| [transfer-jobs.js](lib/transfer-jobs.js) | 进程内任务管理、传输 ID 去重、同目录互斥和结果过期 |
+| [archive-transfer.js](lib/archive-transfer.js) | 能力探测、扫描、Tar 流、gzip、进度和回执校验 |
+| [transfer-agent.py](lib/transfer-agent.py) | 通过 SSH 运行的 POSIX 端助手，逐项检查路径并处理文件 |
+| [pool.js](lib/pool.js) 和 [openssh.js](lib/openssh.js) | 内置 ssh2 和系统 OpenSSH 的无终端二进制通道 |
+| [sync.js](lib/sync.js) | SFTP 回退、预估统计和本地路径校验 |
+
+## 后台协议
+
+Web 使用下表路径。Desktop 的连接通道在相同路径前增加 /api。
+
+| 请求 | 说明 |
+| --- | --- |
+| POST /dsh-remote/sync-workspace | 提交 sessionId、direction、transferId 和 background=true。direction 可为 pull 或 push。返回 HTTP 202 和 job |
+| GET /dsh-remote/workspace-job?sessionId=... | 按会话恢复最近任务。可附加 id 查询某次传输 |
+| POST /dsh-remote/workspace-job | 提交 sessionId、id 和 action=cancel 取消任务 |
+
+任务状态为 running、cancelling、done、failed 或 cancelled。完成结果和进度只保存在宿主进程中。客户端丢失提交回执时按原 ID 查询，禁止自动重发覆盖操作。未指定 background 的旧调用保留同步返回格式。
+
+## 回归与联调
+
+- 自动化测试覆盖 23 项。包括映射变更、旧版同步接口、后台回执、重复提交、取消、断开重查、SFTP 回退、超时、双向覆盖、空目录、中文长文件名、二进制文件、路径和符号链接保护、文件超限、失败时保留原文件。
+- 两种 SSH 客户端均连接本机临时 SSH 服务，通过真实加密通道传输数据。服务只在测试目录运行已知的 Python 助手。测试还会检查 3 MiB 以上随机文件的往返字节一致性。
+- 使用全新 DSH Web profile 安装源码插件，启动 Web 并用 Chromium 访问。检查前端绑定请求以及 Web、Connection 两条任务查询路径。真实 Windows 桌面、内网代理和生产 SSH 主机仍需在对应环境验证。
+
+## 小文件对比
+
+一次本机 SSH 回环测试，128 个 4 KiB 文件，内容均为重复字节。复用已连接的 ssh2 客户端。SFTP 端为测试服务的内存文件系统，Tar 端为临时目录和 Python 助手。数据易压缩，结果仅用于定位逐文件往返开销。
+
+| 方向 | 逐文件 SFTP | Tar + gzip |
+| --- | ---: | ---: |
+| 上传 | 12.032 秒 | 0.674 秒 |
+| 下载 | 12.030 秒 | 0.677 秒 |
+
+在真实工程中复测时，请使用单独的临时映射和相同文件集，分别将 archiveTransfer 设置为 false 和 true，确认面板实际采用的方式。记录文件数、总字节、耗时、覆盖结果和目标独有文件状态。大文件、低延迟网络、慢磁盘或难压缩内容可能得到不同结果。

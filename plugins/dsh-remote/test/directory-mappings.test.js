@@ -268,6 +268,20 @@ test('explicit mappings route existing checkouts and preserve the mirror workflo
     assert.match((await run('rw_exec', { command: 'echo mapped' })).text, /mapped/)
     assert(ssh.execLog.some(command => command.includes("'/projects/alpha'") && command.includes('echo mapped')))
 
+    const background = { sessionId: session.id, direction: 'pull', background: true, transferId: 'c1'.repeat(16) }
+    const launch = await host.call('/dsh-remote/sync-workspace', { body: background })
+    assert.equal(launch.status, 202, launch.raw)
+    assert.equal(launch.json.job.status, 'running')
+    const status = async () => (await host.call('/dsh-remote/workspace-job?sessionId=session', {method:'GET'})).json.job
+    assert.equal((await status()).id, background.transferId)
+    const blocked = await host.call('/dsh-remote/sync-workspace', {body:{...background,transferId:'d1'.repeat(16)}})
+    assert.equal(blocked.status,409)
+    for(let i=0;i<200&&(await status()).status==='running';i++)await new Promise(resolve=>setTimeout(resolve,50))
+    const receipt=await status()
+    assert.equal(receipt.status,'done',receipt.error)
+    assert.equal(receipt.result.method,'SFTP')
+    assert.equal(receipt.result.files,3)
+
     const edit = await save({ ...alpha, remotePath: '/projects/beta' })
     assert.equal(edit.status, 200)
     const betaAnchor = await openMapping(edit.json.mapping)
