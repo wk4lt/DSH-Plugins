@@ -69,7 +69,7 @@ async function serveStatic(res, publicDir, pathname) {
 }
 
 export async function createProjectConfigServer({
-  host = '127.0.0.1',
+  host = '0.0.0.0',
   port = 3900,
   dataDir = DEFAULT_DATA_DIR,
   publicDir = DEFAULT_PUBLIC_DIR,
@@ -140,7 +140,7 @@ export async function createProjectConfigServer({
 
 function parseCliArgs(argv) {
   const options = {
-    host: process.env.HOST || '127.0.0.1',
+    host: process.env.HOST || undefined,
     port: Number(process.env.PORT ?? 3900),
     dataDir: process.env.DATA_DIR || DEFAULT_DATA_DIR,
     adminToken: process.env.ADMIN_TOKEN || '',
@@ -160,7 +160,12 @@ function parseCliArgs(argv) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const options = parseCliArgs(process.argv.slice(2));
   const instance = await createProjectConfigServer(options);
-  console.log(`project-config-mcp listening on ${instance.url}`);
+  const bound = instance.server.address();
+  console.log(`project-config-mcp listening on ${bound.address}:${bound.port}`);
+  if (bound.address === '0.0.0.0' || bound.address === '::') {
+    const missing = [!options.adminToken && 'ADMIN_TOKEN', !options.mcpToken && 'MCP_TOKEN'].filter(Boolean);
+    if (missing.length) console.warn(`Warning: listening on all interfaces with ${missing.join(' and ')} unset.`);
+  }
   console.log(`  Studio:  ${instance.url}/`);
   console.log(`  MCP:     ${instance.mcpUrl}`);
   console.log(`  Storage: ${instance.store.filePath}`);

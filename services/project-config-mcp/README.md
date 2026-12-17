@@ -33,7 +33,10 @@ cd services/project-config-mcp
 node ./server.js
 ```
 
-默认监听 `http://127.0.0.1:3900`：
+默认监听 `0.0.0.0:3900`，覆盖所有 IPv4 网卡。其他机器连接时，将下方地址中的 `127.0.0.1` 换成服务器的局域网 IP。共享前请设置不同的 `ADMIN_TOKEN` 和 `MCP_TOKEN`，并限制可访问该端口的来源。
+
+本机访问地址与数据位置如下。
+
 - **管理控制台**：`http://127.0.0.1:3900/`
 - **MCP 端点**：`http://127.0.0.1:3900/mcp`
 - **数据文件**：`services/project-config-mcp/data/projects.json`
@@ -42,7 +45,7 @@ node ./server.js
 
 | 环境变量 | CLI 参数 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `HOST` | `--host` | `127.0.0.1` | 监听地址；团队内网共享部署可设为 `0.0.0.0` |
+| `HOST` | `--host` | `0.0.0.0` | 监听所有 IPv4 网卡。仅限本机时设置为 `127.0.0.1`，命令行参数优先于环境变量 |
 | `PORT` | `--port` | `3900` | 监听端口 |
 | `DATA_DIR` | `--data-dir` | `./data` | `projects.json` 存放目录 |
 | `ADMIN_TOKEN` | `--admin-token` | 空 | 设置后 `/api/*`（`/api/health` 除外）要求 `Authorization: Bearer <token>` |

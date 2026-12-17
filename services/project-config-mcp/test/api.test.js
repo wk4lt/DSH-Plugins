@@ -7,13 +7,22 @@ import { createProjectConfigServer } from '../server.js';
 
 async function startServer(t, options = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'project-config-api-'));
-  const instance = await createProjectConfigServer({ port: 0, dataDir, ...options });
+  const instance = await createProjectConfigServer({ host: '127.0.0.1', port: 0, dataDir, ...options });
   t.after(async () => {
     await instance.close();
     await rm(dataDir, { recursive: true, force: true });
   });
   return instance;
 }
+
+test('binds to all IPv4 interfaces by default and honors an explicit loopback host', async t => {
+  const shared = await startServer(t, { host: undefined, adminToken: 'admin', mcpToken: 'reader' });
+  assert.equal(shared.server.address().address, '0.0.0.0');
+  assert.equal(shared.url, `http://127.0.0.1:${shared.port}`);
+  assert.equal((await fetch(shared.url + '/api/health')).status, 200);
+  const local = await startServer(t, { host: '127.0.0.1' });
+  assert.equal(local.server.address().address, '127.0.0.1');
+});
 
 const projectPayload = {
   id: 'demo-app',

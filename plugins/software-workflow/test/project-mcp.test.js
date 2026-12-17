@@ -11,7 +11,7 @@ import { compileAgent } from '../agent-presets.js';
 
 async function setup(t, token = '') {
   const home = await mkdtemp(join(tmpdir(), 'workflow-mcp-'));
-  const server = await createProjectConfigServer({ port: 0, dataDir: home, mcpToken: token });
+  const server = await createProjectConfigServer({ host: '127.0.0.1', port: 0, dataDir: home, mcpToken: token });
   t.after(async () => { await server.close(); await rm(home, {recursive:true,force:true}); });
   const routes = new Map();
   const ctx = {

@@ -11,7 +11,7 @@ import { createProjectConfigServer } from '../server.js';
 
 async function setupMcpServer(t, options = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'project-config-mcp-'));
-  const instance = await createProjectConfigServer({ port: 0, dataDir, ...options });
+  const instance = await createProjectConfigServer({ host: '127.0.0.1', port: 0, dataDir, ...options });
   instance.store.create({
     id: 'payment-api',
     name: 'Payment API',

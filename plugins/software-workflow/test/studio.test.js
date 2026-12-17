@@ -14,7 +14,7 @@ const skill=unpack(zip)
 const pkg={type:'Skill',id:'review',name:'cpp-code-review',folder:'公共',content:skill.content,paths:[...skill.files.keys()],zip}
 async function setup(t){
  const home=mkdtempSync(join(tmpdir(),'studio-'))
- const srv=await createProjectConfigServer({port:0,dataDir:home,adminToken:'admin',mcpToken:'reader'})
+ const srv=await createProjectConfigServer({host:'127.0.0.1',port:0,dataDir:home,adminToken:'admin',mcpToken:'reader'})
  const cache=new Cache(join(home,'cache'))
  let stopped=false
  const stop=async()=>{if(!stopped){stopped=true;await srv.close()}}

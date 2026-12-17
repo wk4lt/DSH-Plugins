@@ -6,7 +6,6 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-echo DSH Studio - http://127.0.0.1:3900/
-start "" /b powershell.exe -NoProfile -Command "Start-Sleep -Seconds 1; Start-Process 'http://127.0.0.1:3900/'"
+start "" /b powershell.exe -NoProfile -Command "Start-Sleep -Seconds 1; $port = if ($env:PORT) { $env:PORT } else { '3900' }; Start-Process ('http://127.0.0.1:' + [int]$port + '/')"
 node services/project-config-mcp/server.js
 pause
