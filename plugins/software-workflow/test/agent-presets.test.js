@@ -1,3 +1,4 @@
+import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
@@ -6,8 +7,8 @@ import { loadAgents, parseAgentFile, parseSharedMcp } from '../agent-files.js';
 import { compileAgent, resolveAgentMcp } from '../agent-presets.js';
 import { apply as applyPolicy } from '../mcp-policy.js';
 
-test('the shipped matrix is preserved on both platforms, with jobs and compaction enabled', async () => {
-  const agents = await loadAgents({ home: join(tmpdir(), 'dsh-absent-agent-home') });
+test('the legacy fixture matrix is preserved on both platforms, with jobs and compaction enabled', async () => {
+  const agents = await loadAgents({builtInDir:fileURLToPath(new URL('./fixtures/agents/',import.meta.url)), home:join(tmpdir(),'dsh-absent-agent-home')});
   for (const agent of agents) for (const platform of ['win32', 'linux']) {
     const preset = compileAgent(agent, platform);
     const find = id => preset.plugins.find(row => row.id === id);
@@ -91,7 +92,7 @@ Instructions
 });
 
 test('shared MCP injects into workflow stages by default, filters stages, and lets file-level MCP override', async () => {
-  const agents = await loadAgents({ home: join(tmpdir(), 'dsh-absent-agent-home') });
+  const agents = await loadAgents({builtInDir:fileURLToPath(new URL('./fixtures/agents/',import.meta.url)), home:join(tmpdir(),'dsh-absent-agent-home')});
   const ordinary = parseAgentFile('---\nname: Helper\ndescription: Ordinary helper\nworkflow: false\n---\nHelp\n', '/agents/helper.md');
   const customWorkflow = parseAgentFile(`---
 name: Custom

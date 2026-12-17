@@ -41,7 +41,18 @@ test('serves zero-build static web console and prevents path traversal', async t
   const htmlRes = await fetch(`${srv.url}/`);
   assert.equal(htmlRes.status, 200);
   assert.match(htmlRes.headers.get('content-type'), /text\/html/);
-  assert.match(await htmlRes.text(), /DSH 项目配置中心/);
+  const shell = await htmlRes.text();
+  assert.match(shell, /DSH Studio/);
+  for(const id of ['sections','projects','root','settings','versions','authBanner']){
+    assert.equal(shell.split('id="'+id+'"').length,2);
+  }
+  assert.doesNotMatch(shell,/<iframe/);
+  for(const entry of ['/studio','/studio/','/studio/index.html','/index.html']){
+    const redirect=await fetch(srv.url+entry,{redirect:'manual'});
+    assert.equal(redirect.status,308);
+    assert.equal(redirect.headers.get('location'),'/');
+  }
+  assert.equal((await fetch(srv.url+'/studio/app.js')).status,404);
 
   const jsRes = await fetch(`${srv.url}/app.js`);
   assert.equal(jsRes.status, 200);
@@ -117,4 +128,29 @@ test('REST CRUD, If-Match optimistic locking, match, import/export, and ADMIN_TO
     body: 'x'.repeat(2 * 1024 * 1024 + 64),
   });
   assert.equal(oversized.status, 413);
+});
+
+test('the shared admin token protects release history and each revision appears once', async t => {
+  const srv = await startServer(t, { adminToken: 'admin', mcpToken: 'reader' });
+  const base = srv.url + '/api/v1/';
+  assert.equal((await fetch(base + 'releases')).status, 401);
+  assert.equal((await fetch(base + 'releases', { headers: { Authorization: 'Bearer reader' } })).status, 401);
+  async function request(route, input) {
+    const response = await fetch(base + route, {
+      method: input ? 'POST' : 'GET',
+      headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  assert.deepEqual(await request('releases'), { releases: [] });
+  const { assets, revision } = await request('assets');
+  const first = await request('publish', { revision });
+  const next = await request('assets', { assets, revision });
+  const second = await request('publish', { revision: next.revision });
+  await request('publish', { revision: next.revision });
+  const { releases } = await request('releases');
+  assert.deepEqual(releases.map(({ time, ...item }) => item), [second, first]);
+  assert.ok(releases.every(item => item.time > 0));
 });

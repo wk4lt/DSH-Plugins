@@ -1,4 +1,21 @@
-# DSH 项目配置中心（`project-config-mcp`）
+# DSH Studio · 研发资产与项目配置服务
+
+本机启动后访问 /。左侧导航统一管理项目、研发资产、发布历史与系统连接。MCP 路径保持不变。运行时只需要 Node.js 标准库。服务器数据位于 DATA_DIR/studio，草稿中的 ZIP 独立保存在 archives，发布清单和按内容寻址的文件保存在 objects。服务器历史版本不自动清理。
+
+| 接口 | 作用 | 认证 |
+|---|---|---|
+| GET /api/v1/assets | 当前草稿及已发布版本号 | ADMIN_TOKEN |
+| POST /api/v1/assets | 使用 revision、assets 保存完整草稿，冲突返回 409 | ADMIN_TOKEN |
+| POST /api/v1/validate | 校验资产引用、步骤、ZIP 和路径 | ADMIN_TOKEN |
+| GET /api/v1/sample | 示例配置 | ADMIN_TOKEN |
+| POST /api/v1/publish | 按 revision 发布已保存草稿 | ADMIN_TOKEN |
+| GET /api/v1/releases | 已发布版本历史 | ADMIN_TOKEN |
+| GET /api/v1/manifest | 当前 revision、sha、size | MCP_TOKEN，未设时回退到 ADMIN_TOKEN |
+| GET /api/v1/objects/{sha} | 获取清单或技能文件的原始字节 | 同上 |
+
+仅使用受信任的管理端发布指令。密钥配置时使用 Authorization Bearer 方式。未设置管理密钥时管理端开放，仅用于本机。管理请求最大 64 MiB，单个 ZIP 最大 16 MiB，一个 ZIP 最多 2048 项，压缩方法支持 stored 和 deflate。单文件解压不超过 16 MiB，单包总计不超过 64 MiB，入口不超过 450000 字节。ZIP 必须在根或单个顶层目录中包含一个 SKILL.md，不支持加密包。发布端不运行脚本。
+
+## 项目配置与 MCP
 
 独立运行的零构建项目配置管理前后端与 Streamable-HTTP MCP 服务。用来把项目技术栈、目录结构、编码规范、禁改路径、标准命令（build/lint/test/logs）和阶段指引**托管在代码仓外部**，配合 [software-workflow](../../plugins/software-workflow) 与 [dsh-remote](../../plugins/dsh-remote) 实现“任意仓库只写配置即可接管研发流程”。
 
@@ -33,7 +50,7 @@ node ./server.js
 
 ## 在 DSH 中接入
 
-在 DSH profile 的 `cordis.patch.yml` 中，为 `wk4lt-software-workflow` 添加共享 MCP 配置（Web 管理页面右上角「复制 DSH 配置」按钮可直接生成该片段）：
+推荐在 DSH Studio 插件设置中启用资产中心，填写服务器信息并保存。若只需通过 YAML 配置项目 MCP，可在 DSH profile 的 `cordis.patch.yml` 中，为 `wk4lt-software-workflow` 添加共享 MCP 配置（系统设置中的「复制 DSH 配置」按钮可直接生成该片段）：
 
 ```yaml
 - id: wk4lt-software-workflow
@@ -51,7 +68,7 @@ node ./server.js
           - mcp__project-config__get_project_doc
 ```
 
-随后在 DSH 打开任意本地工作区或通过 `dsh-remote` 打开远端 SSH 工作区，选择 **Design / Develop / Test / Debug** 任一工作流阶段即可自动查取对应项目配置，并复用 DSH 原生工具或 `dsh-remote` 的 `rw_*` 工具完成开发、测试与调试。
+保存后重启 DSH，新建对话并选择 **DSH Studio MCP** 预设，即可使用下方项目工具。
 
 ## MCP 接口概览
 

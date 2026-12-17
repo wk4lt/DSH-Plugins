@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { resolveProject } from './matcher.js';
 import { ConflictError, NotFoundError, ValidationError } from './store.js';
 
-function checkBearer(req, token) {
+export function checkBearer(req, token) {
   if (!token) return true;
   const header = req.headers.authorization;
   if (typeof header !== 'string' || !header.startsWith('Bearer ')) return false;
@@ -11,7 +11,7 @@ function checkBearer(req, token) {
   return provided.length === expected.length && timingSafeEqual(provided, expected);
 }
 
-function sendJson(res, status, payload, headers = {}) {
+export function sendJson(res, status, payload, headers = {}) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',

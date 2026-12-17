@@ -2,43 +2,39 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DSH 项目配置中心 · Project Config MCP</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>DSH Studio</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <div id="app" class="app-shell">
-    <header class="topbar">
-      <div class="topbar-brand">
-        <div class="brand-mark">MCP</div>
-        <div>
-          <h1 class="brand-title">DSH 项目配置中心</h1>
-          <p class="brand-subtitle">向任意代码仓提供统一的项目画像、工程命令、禁区与阶段指引</p>
-        </div>
-      </div>
-      <div class="topbar-actions">
-        <div class="mcp-pill" title="Streamable-HTTP MCP 端点">
-          <span class="mcp-dot"></span>
-          <code id="mcpEndpointText">/mcp</code>
-        </div>
-        <button type="button" id="btnCopySnippet" class="btn btn-secondary">复制 DSH 配置</button>
-        <button type="button" id="btnOpenMatcher" class="btn btn-secondary">路径匹配测试</button>
+  <div class="studio">
+    <nav class="railNav" aria-label="主导航">
+      <div class="logoTitle"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 9 16 2l14 7-14 7zM2 16l14 7 14-7M2 23l14 7 14-7"/></svg>DSH Studio</div>
+      <div id="sections"></div>
+      <div class="navFooter"><i></i> 管理控制台</div>
+    </nav>
+    <div id="panel">
+      <header class="mast">
+        <div><h1 id="heading">项目管理</h1><span id="caption"></span></div>
+        <div class="barActions">
+          <div id="projectButtons"><button type="button" id="btnOpenMatcher" class="btn btn-secondary">路径匹配测试</button>
         <button type="button" id="btnImport" class="btn btn-ghost">导入 JSON</button>
         <button type="button" id="btnExport" class="btn btn-ghost">导出 JSON</button>
-        <button type="button" id="btnAuth" class="btn btn-ghost hidden">管理密钥</button>
-        <input type="file" id="importFileInput" accept="application/json,.json" class="hidden">
-      </div>
-    </header>
-
-    <div id="authBanner" class="auth-banner hidden">
-      <span>当前服务启用了管理鉴权，请输入 Admin Token 后继续管理项目配置。</span>
+        <input type="file" id="importFileInput" accept="application/json,.json" hidden></div>
+          <div id="assetButtons" hidden></div>
+        </div>
+      </header>
+      <div id="authBanner" class="auth-banner hidden">
+      <span>当前服务启用了管理鉴权，请输入 Admin Token 后进入 DSH Studio。</span>
       <div class="auth-banner-actions">
         <input type="password" id="inlineTokenInput" placeholder="输入 ADMIN_TOKEN">
         <button type="button" id="btnInlineTokenSave" class="btn btn-primary">解锁</button>
       </div>
     </div>
 
-    <main class="workspace">
+    
+      <main id="contents" hidden>
+        <section id="projects"><div class="workspace">
       <aside class="sidebar">
         <div class="sidebar-head">
           <input type="search" id="searchInput" class="search-input" placeholder="搜索项目名称、ID、技术栈或路径…">
@@ -238,9 +234,24 @@
           </div>
         </form>
       </section>
-    </main>
+    </div></section>
+        <section id="root" hidden></section>
+        <section id="versions" hidden></section>
+        <section id="settings" hidden>
+          <article class="sheet"><h2>服务连接</h2>
+            <p>插件在「设置 → DSH Studio」使用下方地址和端口连接。</p>
+            <dl><dt>服务地址</dt><dd id="origin"></dd><dt>MCP 端点</dt><dd id="mcpEndpointText"></dd>
+            <dt>读取密钥</dt><dd id="readAuth"></dd></dl>
+            <button type="button" id="btnCopySnippet" class="btn btn-primary">复制 DSH 配置</button>
+          </article>
+          <article class="sheet"><h2>访问控制</h2>
+            <p id="access"></p><p>服务器启动参数 ADMIN_TOKEN 和 MCP_TOKEN 分别控制管理和读取权限。浏览器只在当前标签页保留管理密钥。</p>
+            <button type="button" id="btnAuth" class="btn btn-secondary hidden">切换管理密钥</button>
+          </article>
+        </section>
+      </main>
+    </div>
   </div>
-
   <!-- Path Matcher Modal -->
   <div id="matcherModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="matcherModalTitle">
     <div class="modal-backdrop" data-close-modal="matcherModal"></div>
@@ -343,6 +354,9 @@
 
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="/app.js"></script>
+  
+  <dialog id="modal"></dialog>
+  <script src="/projects.js"></script>
+  <script src="/app.js"></script>
 </body>
 </html>

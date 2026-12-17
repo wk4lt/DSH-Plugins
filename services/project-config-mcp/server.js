@@ -1,3 +1,4 @@
+import {studioApi} from './lib/studio.js';
 import { readFile } from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
@@ -77,11 +78,18 @@ export async function createProjectConfigServer({
 } = {}) {
   const store = createProjectStore({ dataDir });
   const handleApi = createApiHandler({ store, adminToken, mcpToken });
+  const studio = studioApi({dataDir,adminToken,mcpToken});
   const handleMcp = createMcpHandler({ store, mcpToken });
 
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+      if (['/studio','/studio/','/studio/index.html','/index.html'].includes(url.pathname)) {
+        res.writeHead(308, { Location: '/' });
+        res.end();
+        return;
+      }
+      if (url.pathname.startsWith('/api/v1/')) return await studio(req,res,url.pathname,readJsonBody);
       if (url.pathname === '/mcp') {
         await handleMcp(req, res, readJsonBody);
         return;
@@ -153,7 +161,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const options = parseCliArgs(process.argv.slice(2));
   const instance = await createProjectConfigServer(options);
   console.log(`project-config-mcp listening on ${instance.url}`);
-  console.log(`  Web UI:  ${instance.url}/`);
+  console.log(`  Studio:  ${instance.url}/`);
   console.log(`  MCP:     ${instance.mcpUrl}`);
   console.log(`  Storage: ${instance.store.filePath}`);
   const shutdown = () => instance.close().then(() => process.exit(0), () => process.exit(1));

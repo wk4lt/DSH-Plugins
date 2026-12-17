@@ -1,9 +1,9 @@
 {
   "name": "@wk4lt/project-config-mcp",
-  "version": "1.0.0",
+  "version": "1.2.0-alpha.2",
   "private": true,
   "type": "module",
-  "description": "Zero-build standalone project configuration registry, web UI, and Streamable-HTTP MCP server for DSH workflows.",
+  "description": "DSH Studio unified project and asset console with Streamable-HTTP MCP.",
   "engines": {
     "node": ">=22.0.0"
   },

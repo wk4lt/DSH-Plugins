@@ -1,3 +1,4 @@
+import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -168,9 +169,9 @@ test('loading is deterministic and isolated: later sources override; invalid fil
   assert(errors.some(line => line.includes('missing.md') && line.includes('MISSING')));
 });
 
-test('all four shipped files preserve preset identities and remove acceptance.md handoff', async t => {
+test('legacy fixture files preserve preset identities and remove acceptance.md handoff', async t => {
   const home = await fixture(t);
-  const agents = await loadAgents({ home });
+  const agents = await loadAgents({home,builtInDir:fileURLToPath(new URL('./fixtures/agents/',import.meta.url))});
   assert.deepEqual(agents.map(agent => agent.id), ['wk4lt-workflow-design', 'wk4lt-workflow-develop', 'wk4lt-workflow-test', 'wk4lt-workflow-debug']);
   assert.deepEqual(agents.map(agent => agent.name), ['Design', 'Develop', 'Test', 'Debug']);
   assert(agents.every(agent => agent.workflow));
