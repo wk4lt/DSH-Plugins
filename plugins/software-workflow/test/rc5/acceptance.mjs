@@ -56,7 +56,7 @@ process.env.DEEPSEEK_BASE_URL = 'http://127.0.0.1:' + model.address().port
 const overlay = root + '/test.patch.yml'
 write(overlay, '- id: session-title-llm\n  disabled: true\n')
 write(local + '/AGENTS.md', 'LAB_PROJECT_INSTRUCTIONS')
-for (const name of ['native-probe', 'studio-extra']) {
+for (const name of ['native-probe', 'extra']) {
   const rootDir = root + '/dsh/skills/' + name
   mkdirSync(rootDir, { recursive: true })
   write(
@@ -96,7 +96,7 @@ try {
     if (end?.data.reason.kind !== 'completed') throw Error(JSON.stringify(ev.slice(-4)).slice(-1950))
     return requests.slice(start)
   }
-  const { cache, choose, op, close } = await (await import('./fixture.mjs')).fixture(ctx, root)
+  const { cache, choose, op, close, planId } = await (await import('./fixture.mjs')).fixture(ctx, root)
   const names = (b) => (b.tools || []).map((t) => t.name).sort()
   const content = (b) => JSON.stringify([b.system, b.messages])
   let passed = 0
@@ -261,7 +261,7 @@ try {
     await assert.rejects(choose(b, ['arch-b']), /首轮/)
     await assert.rejects(choose(b, []), /首轮/)
     await assert.rejects(p.select(b, 'standard'), (e) => e.code === 'agent-preset/locked')
-    await choose(b, ['req', 'criteria'])
+    await choose(b, ['req', planId])
     assert((await admit(b)).includes('skill'))
     mounted(b, 'dsh-studio')
     ok('context only / default opt-out / two sessions / post-turn lock')
@@ -288,11 +288,11 @@ try {
     ok('new session, restore, invalid input and rollback')
     const skill = await create()
     await op(skill, 'project', { project: v.project })
-    await op(skill, 'select', { ids: ['criteria'], excluded: ['product-a'] })
+    await op(skill, 'select', { ids: [planId], excluded: ['product-a'] })
     const preview = await op(skill, 'debug', { enabled: true })
     assert(preview.tools.includes('skill') && !preview.tools.includes('studio_read_skill'))
     assert(!JSON.stringify(preview.debug.preview).includes('SKILL_BODY_TEST'))
-    queue.push(['skill', { name: 'studio-criteria' }])
+    queue.push(['skill', { name: 'executing-plans' }])
     const [sq, sr] = await send(skill)
     assert.deepEqual(roles(sq), native)
     assert(!has(sq, 'DEFAULT_LAB') && !content(sq).includes('SKILL_BODY_TEST'))
@@ -302,19 +302,29 @@ try {
         .flatMap((m) => m.content)
         .filter((x) => x.text?.includes('<available_skills>'))
         .at(-1)?.text || ''
-    assert(!sq.system.includes('studio-criteria'))
-    assert(catalog(sq).includes('studio-criteria') && catalog(sq).includes('native-probe'))
-    assert(!catalog(first).includes('studio-criteria'))
-    assert(!catalog(second).includes('studio-criteria'))
+    assert(!sq.system.includes('executing-plans'))
+    assert(catalog(sq).includes('executing-plans') && catalog(sq).includes('native-probe'))
+    assert.equal(count(catalog(sq), 'executing-plans'), 1)
+    assert(catalog(sq).includes('executing-plans`: Use when executing an implementation plan.'))
+    assert(!catalog(sq).includes('studio-') && !JSON.stringify(sq).includes(planId.slice(6)))
+    assert(!catalog(first).includes('executing-plans'))
+    assert(!catalog(second).includes('executing-plans'))
     assert.deepEqual(names(sq), groups['standard-local'])
     assert.equal((await op(skill, 'view')).debug.actual.reads[0].text, 'SKILL_BODY_TEST')
     await choose(skill, [])
-    assert(!(await ctx.skills.get('studio-criteria', { scope: skill, cwd: local })))
+    assert(!(await ctx.skills.get('executing-plans', { scope: skill, cwd: local })))
     const [removed] = await send(skill)
-    assert(!catalog(removed).includes('studio-criteria') && catalog(removed).includes('native-probe'))
+    assert(!catalog(removed).includes('executing-plans') && catalog(removed).includes('native-probe'))
     ok('skill only, lazy fetch, tool removal')
+    const restricted = await create()
+    await choose(restricted, ['private'])
+    const [hidden] = await send(restricted)
+    assert(!has(hidden, 'private-plan') && !has(hidden, 'PRIVATE_PLAN_BODY'))
+    const [explicit] = await send(restricted, '使用 /private-plan')
+    assert(has(explicit, 'PRIVATE_PLAN_BODY'))
+    ok('user-only skill stays out of the model catalog until explicit invocation')
     const comb = await create(mirror)
-    const cv = await choose(comb, ['arch-b', 'device', 'criteria', 'product-a', 'console', 'check'])
+    const cv = await choose(comb, ['arch-b', 'device', planId, 'product-a', 'console', 'check'])
     assert.equal(new Set(cv.linked).size, 5)
     assert.equal(cv.linked.length, 5)
     assert.match(cv.sources.device, /关联、手动选择/)
@@ -327,29 +337,27 @@ try {
     assert.deepEqual(names(cb), groups['standard-ssh'])
     ok('agent plus multiple context and skill dependencies, deduplication and sources')
     // Share one workspace and one provider across native and Studio sessions.
-    assert.equal(await ctx.skills.get('studio-criteria', { cwd: local }), undefined)
+    assert.equal(await ctx.skills.get('executing-plans', { cwd: local }), undefined)
     const twin = await create()
-    await choose(twin, ['criteria'])
-    const [other] = await send(twin, '使用 /studio-criteria')
-    assert(has(other, 'SKILL_BODY_TEST') && has(other, '<skill_content name="studio-criteria">'))
-    assert.equal(await ctx.skills.get('studio-criteria', { scope: skill, cwd: local }), undefined)
+    await choose(twin, [planId])
+    const [other] = await send(twin, '使用 /executing-plans')
+    assert(has(other, 'SKILL_BODY_TEST') && has(other, '<skill_content name="executing-plans">'))
+    assert.equal(await ctx.skills.get('executing-plans', { scope: skill, cwd: local }), undefined)
+    await assert.rejects(choose(twin, [planId, 'duplicate']), /冲突/)
     await assert.rejects(choose(twin, ['extra']), /冲突/)
-    assert.deepEqual((await op(twin, 'view')).ids, ['criteria'])
-    assert.match(
-      (await ctx.skills.get('studio-extra', { scope: twin, cwd: local })).content,
-      /NATIVE_BODY_614/,
-    )
+    assert.deepEqual((await op(twin, 'view')).ids, [planId])
+    assert.match((await ctx.skills.get('extra', { scope: twin, cwd: local })).content, /NATIVE_BODY_614/)
     ok('explicit slash, collision rejection, same-workspace isolation and no global exposure')
     const stale = await op(twin, 'view')
     await choose(twin, ['stream'])
-    await assert.rejects(op(twin, 'select', { ids: ['criteria'], selection: stale.selection }), /选择已更新/)
+    await assert.rejects(op(twin, 'select', { ids: [planId], selection: stale.selection }), /选择已更新/)
     assert.deepEqual((await op(twin, 'view')).ids, ['stream'])
     ok('stale panel cannot overwrite a newer selection')
     for (const mode of ['standard', 'ptc']) {
       for (const expert of [false, true]) {
         const joint = await create(mirror, mode)
-        await choose(joint, expert ? ['arch-b', 'criteria', 'device'] : ['criteria', 'device'])
-        const arg = { name: 'studio-criteria' }
+        await choose(joint, expert ? ['arch-b', planId, 'device'] : [planId, 'device'])
+        const arg = { name: 'executing-plans' }
         queue.push(
           mode === 'ptc'
             ? [
@@ -364,9 +372,9 @@ try {
         const [x, y] = await send(joint)
         assertRemote(x)
         assert.deepEqual(roles(x), expert ? beta : native)
-        assert.equal(count(catalog(x), 'studio-criteria'), 1)
+        assert.equal(count(catalog(x), 'executing-plans'), 1)
         assert(catalog(x).includes('native-probe'))
-        assert(!x.system.includes('studio-criteria') && !has(x, 'SKILL_BODY_TEST'))
+        assert(!x.system.includes('executing-plans') && !has(x, 'SKILL_BODY_TEST'))
         assert.equal(count(content(x), 'CONTEXT_DEVICE_TEST'), 1)
         assert(JSON.stringify(results(y)).includes('SKILL_BODY_TEST'))
         assert.deepEqual(names(x), mode === 'ptc' ? ['run_code'] : groups['standard-ssh'])
@@ -377,10 +385,10 @@ try {
     await choose(zip, ['review'])
     const tool = 'studio_read_resource'
     queue.push(
-      ['skill', { name: 'studio-review' }],
-      [tool, { name: 'studio-review', path: 'cpp-code-review/references/checklist.md' }],
-      [tool, { name: 'studio-review', path: '../other' }],
-      [tool, { name: 'studio-review', path: 'cpp-code-review/SKILL.md' }],
+      ['skill', { name: 'cpp-code-review' }],
+      [tool, { name: 'cpp-code-review', path: 'cpp-code-review/references/checklist.md' }],
+      [tool, { name: 'cpp-code-review', path: '../other' }],
+      [tool, { name: 'cpp-code-review', path: 'cpp-code-review/SKILL.md' }],
     )
     const [z0, z1, z2, z3, z4] = await send(zip)
     assert(names(z0).includes(tool) && !has(z0, '审查步骤'))
@@ -419,7 +427,7 @@ try {
     ok('plan mode retained')
     const m = await create(local, 'minimal')
     await assert.rejects(choose(m, ['req']), /不支持/)
-    await assert.rejects(choose(m, ['criteria']), /skill/)
+    await assert.rejects(choose(m, [planId]), /skill/)
     mounted(m, 'minimal')
     ok('minimal remains restricted')
     const cold = mirror + '-cold'

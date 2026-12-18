@@ -1,24 +1,12 @@
-import { existsSync, readFileSync, readdirSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { checkBearer, sendJson } from './api.js'
 import { data, validate } from './assets.js'
-import { digest, unpack } from './packages.js'
+import { history, read, atomic, check } from './releases.js'
+import { unpack } from './packages.js'
 
 const idPattern = /^[a-f0-9-]{36}$/
-const read = (file, fallback) => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : fallback)
-function atomic(file, bytes) {
-  const tmp = file + '.' + randomUUID()
-  try {
-    writeFileSync(tmp, bytes, { flag: 'wx', mode: 0o600 })
-    renameSync(tmp, file)
-  } finally {
-    rmSync(tmp, { force: true })
-  }
-}
-function check(ok, msg, status = 400) {
-  if (!ok) throw Object.assign(Error(msg), { status })
-}
 function details({ name, summary = '' }) {
   check(typeof name === 'string' && name.trim() && name.length <= 120, '请填写项目名称（最多 120 字）')
   check(typeof summary === 'string' && summary.length <= 1024, '简介最多 1024 字')
@@ -50,10 +38,17 @@ function prepare(assets, put) {
     )
     for (const b of pkg.files.values()) total += b.length
     check(total <= 128 * 1024 * 1024, '单项目技能解压后总量上限为 128 MiB')
+    // Distribute metadata for native discovery without fetching the skill body.
+    const text = content.trim()
+    const hasHeader = /^---[ \t]*\r?\n/.test(text)
+    const header = hasHeader && /^---[ \t]*\r?\n([\s\S]*?)^---[ \t]*\r?$/m.exec(text)
+    const frontmatter = header?.index === 0 ? header[1] : ''
+    check(!hasHeader || header?.index === 0, 'Skill 元数据未闭合')
+    check(Buffer.byteLength(frontmatter) <= 32768, 'Skill 元数据超过 32 KiB 限制')
     if (!put) return a
-    const description = content.match(/^description:[ \t]*(.+)$/m)?.[1]?.slice(0, 240) || name
+    const description = frontmatter.match(/^description:[ \t]*(.+)$/m)?.[1]?.slice(0, 240) || name
     const files = [...pkg.files].map(([path, b]) => ({ path, ...put(b) }))
-    return { ...meta, description, entry: pkg.entry, files }
+    return { ...meta, description, frontmatter, entry: pkg.entry, files }
   })
 }
 
@@ -85,8 +80,7 @@ export function studioApi({ dataDir, adminToken, readToken }) {
   function project(id) {
     check(typeof id === 'string' && idPattern.test(id), '无效项目', 404)
     const dir = join(root, id)
-    const draft = join(dir, 'draft.json'),
-      latest = join(dir, 'latest.json')
+    const draft = join(dir, 'draft.json')
     const current = () => {
       const db = read(draft)
       check(db, '项目不存在', 404)
@@ -98,35 +92,7 @@ export function studioApi({ dataDir, adminToken, readToken }) {
       atomic(draft, JSON.stringify(db))
       return db
     }
-    function publish(db) {
-      const previous = read(latest)
-      if (previous?.draft === db.revision) return previous
-      const revision = (previous?.revision || 0) + 1
-      const objects = join(dir, 'objects')
-      mkdirSync(objects, { recursive: true, mode: 0o700 })
-      const put = (b) => {
-        const sha = digest(b),
-          path = join(objects, sha)
-        if (!existsSync(path)) atomic(path, b)
-        return { sha, size: b.length }
-      }
-      const assets = prepare(db.assets, put)
-      const catalog = Buffer.from(JSON.stringify({ version: 2, project: id, revision, assets }))
-      check(catalog.length <= 16 * 1024 * 1024, '资产目录过大')
-      const manifest = {
-        id,
-        name: db.name,
-        summary: db.summary,
-        revision,
-        draft: db.revision,
-        time: Date.now(),
-        ...put(catalog),
-      }
-      atomic(join(dir, 'v' + revision + '.json'), JSON.stringify(manifest))
-      atomic(latest, JSON.stringify(manifest))
-      return manifest
-    }
-    return { dir, latest, draft, current, save, publish }
+    return { dir, draft, current, save, ...history(dir, id, prepare) }
   }
   function list(admin) {
     return readdirSync(root)
@@ -142,10 +108,10 @@ export function studioApi({ dataDir, adminToken, readToken }) {
   return async (req, res, path, body) => {
     const send = (v, status = 200) => sendJson(res, status, v)
     const match = path.match(
-      /^\/api\/(admin|v2)\/projects(?:\/([0-9a-f-]{36})(?:\/([a-z]+)(?:\/([0-9a-f]{64}))?)?)?$/,
+      /^\/api\/(admin|v2)\/projects(?:\/([0-9a-f-]{36})(?:\/([a-z]+)(?:\/([0-9a-f]{64}|[1-9][0-9]{0,14}))?)?)?$/,
     )
     if (!match) return send({ error: '接口不存在' }, 404)
-    const [, kind, id, op, sha] = match,
+    const [, kind, id, op, key] = match,
       admin = kind === 'admin'
     if (!checkBearer(req, admin ? adminToken : readToken)) return send({ error: '密钥无效' }, 401)
     try {
@@ -156,9 +122,9 @@ export function studioApi({ dataDir, adminToken, readToken }) {
         const p = project(id),
           m = read(p.latest)
         if (!admin) {
-          if (m && op === 'manifest' && !sha) return send(m)
-          if (m && op === 'objects' && sha) {
-            const file = join(p.dir, 'objects', sha)
+          if (m && op === 'manifest' && !key) return send(m)
+          if (m && op === 'objects' && key?.length === 64) {
+            const file = join(p.dir, 'objects', key)
             check(existsSync(file), '对象不存在', 404)
             res.writeHead(200, {
               'Content-Type': 'application/octet-stream',
@@ -167,23 +133,16 @@ export function studioApi({ dataDir, adminToken, readToken }) {
             })
             return res.end(readFileSync(file))
           }
-        } else if (!sha) {
+        } else if (op === 'releases' && key && key.length < 16) {
+          return send(p.snapshot(p.find(Number(key))))
+        } else if (!key) {
           if (!op) return send({ ...p.current(), published: m?.revision || 0, publishedDraft: m?.draft || 0 })
           if (op === 'sample') return send({ version: 2, assets: data })
-          if (op === 'releases')
-            return send({
-              releases: m
-                ? readdirSync(p.dir)
-                    .filter((n) => /^v[0-9]+\.json$/.test(n))
-                    .map((n) => read(join(p.dir, n)))
-                    .filter((x) => x.revision <= m.revision)
-                    .sort((a, b) => b.revision - a.revision)
-                : [],
-            })
+          if (op === 'releases') return send({ releases: p.list().map(({ archives, ...r }) => r) })
         }
         return send({ error: '项目尚未发布或地址无效' }, 404)
       }
-      check(admin && req.method === 'POST' && !sha, '仅允许管理端写入', 405)
+      check(admin && req.method === 'POST' && !key, '仅允许管理端写入', 405)
       check(req.headers['content-type']?.startsWith('application/json'), '需要 JSON', 415)
       const input = await body(req, 64 * 1024 * 1024)
       if (!id) {
@@ -198,7 +157,18 @@ export function studioApi({ dataDir, adminToken, readToken }) {
         db = p.current()
       if (op === 'validate') return send({ assets: prepare(input.assets) })
       check(input.revision === db.revision, '草稿已更新，请刷新后再试', 409)
-      if (op === 'publish') return send(p.publish(db))
+      if (op === 'publish') {
+        check(
+          input.published === undefined || input.published === (read(p.latest)?.revision || 0),
+          '当前版本已变化，请刷新后再试',
+          409,
+        )
+        return send(p.publish(db, input))
+      }
+      if (['annotate', 'rollback', 'restore', 'delete'].includes(op)) {
+        const result = p.change(op, db, input)
+        return send(op === 'restore' ? p.save(result) : result)
+      }
       if (op === 'copy') {
         check(input.from !== id, '请选其他项目')
         const source = project(input.from).current()

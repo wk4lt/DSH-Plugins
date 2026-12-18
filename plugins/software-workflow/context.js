@@ -1,4 +1,4 @@
-import { skillName, description } from './native-skills.js'
+import { skillInfo } from './native-skills.js'
 import { assert } from './cache.js'
 
 function plan(snapshot, ids, excluded = []) {
@@ -40,7 +40,7 @@ function compose(selection, ids) {
     ]
       .filter(Boolean)
       .join('、')
-  for (const a of skills) add('catalog', a, reason(a), skillName(a.id) + ' · ' + description(a))
+  for (const a of skills) add('catalog', a, reason(a), a.skill.name + ' · ' + a.skill.description)
   for (const a of contexts) add('context', a, reason(a), a.content)
   const section = agent?.content || ''
   const knowledge = contexts.length
@@ -65,6 +65,7 @@ function* resolve(manifest, ids, excluded, restoring = false) {
   if (legacy) ids = []
   db.assets = db.assets.filter((a) => ['Agent', 'Context', 'Skill'].includes(a.type))
   const selected = plan(db, ids, excluded)
+  for (const a of selected.skills) a.skill = skillInfo(a)
   for (const a of [selected.agent, ...selected.contexts].filter(Boolean)) {
     const { content } = JSON.parse(yield [a.body, a.name])
     assert(typeof content === 'string', '正文损坏')

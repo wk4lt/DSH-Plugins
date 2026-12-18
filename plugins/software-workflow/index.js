@@ -4,7 +4,6 @@ import { settings } from './settings.js'
 import { Cache, assert, scopeOf, hash } from './cache.js'
 import { prepare, restore, inspect } from './context.js'
 import { controller, registerStudio } from './presets.js'
-import { skillName } from './native-skills.js'
 import { registerPrompts } from './prompts.js'
 export const inject = [
   'agents',
@@ -247,7 +246,7 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
       excluded: s.excluded,
       required: [...(d?.agent?.contexts || []), ...(d?.agent?.skills || [])],
       preset: role.describe(parent, d),
-      skillNames: (d?.skills || []).map((a) => skillName(a.id)),
+      skillNames: (d?.skills || []).map((a) => a.skill.name),
       promptCheck: d?.agent ? checks.get(d) : undefined,
       sources: Object.fromEntries((d?.blocks || []).map((b) => [b.id, b.source])),
       ids: s.ids,

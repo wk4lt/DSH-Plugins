@@ -6,11 +6,13 @@
 | --- | --- |
 | [DSH Studio 插件](plugins/software-workflow) | 按会话选择专家、项目资料和原生技能，查看注入内容及来源。 |
 | [远程工作区](plugins/dsh-remote) | 映射本地与 SSH 目录，支持后台全量上传、下载、取消及进度恢复。 |
-| [DSH Studio 后台](services/project-config-mcp) | 管理项目草稿、复制关联资产、预览 Skill ZIP，通过 HTTP v2 发布项目版本。 |
+| [DSH Studio 后台](services/project-config-mcp) | 管理项目草稿、复制关联资产、预览 Skill ZIP，发布、对比、恢复和回滚项目版本。 |
 
-## DSH Studio 插件 1.3.0-alpha.4
+## DSH Studio 插件 1.3.0-alpha.5
 
-适配 DSH `0.2.2-rc.5`，配套项目服务 `1.3.0-alpha.1` 和 Remote `0.1.15`，建议使用 Node.js 24。项目修改先保存为草稿，发布后才对插件可见。
+适配 DSH `0.2.2-rc.5`，配套项目服务 `1.3.0-alpha.2` 和 Remote `0.1.15`，建议使用 Node.js 24。项目修改先保存为草稿，发布后才对插件可见。
+
+技能沿用 `SKILL.md` 中的名称，例如 `/executing-plans`。后台「版本管理」可编辑版本名称和发布说明、比较任意两个版本、恢复到草稿、回滚和删除历史版本。详见[版本管理与存储](services/project-config-mcp/README.md#版本管理)。
 
 本插件聚焦 Agent、Skill 和 Context。后台继续保存 Workflow 资产，此版本不启动或恢复 Workflow。仍需审批、重试或继续旧流程的工作区请保留 [alpha.1 插件](https://github.com/wk4lt/DSH-Plugins/tree/72e882e7a2d09034ed360195af328771b9e66b07/plugins/software-workflow) 和原配置。
 

@@ -1,4 +1,4 @@
-import { inflateRawSync, crc32 } from 'node:zlib'
+import { deflateRawSync, inflateRawSync, crc32 } from 'node:zlib'
 import { createHash } from 'node:crypto'
 
 export const digest = (b) => createHash('sha256').update(b).digest('hex')
@@ -59,4 +59,43 @@ export function unpack(zip) {
     content = decode(files.get(entry)).trim()
   check(content && files.get(entry).length <= 450000)
   return { files, entry, content }
+}
+
+// Legacy releases stored only the unpacked objects. Rebuild the ZIP entirely
+// in memory, preserving paths and bytes. The regular draft validator reopens it.
+export function pack(files) {
+  const entries = [],
+    directory = []
+  let offset = 0,
+    size = 0
+  for (const [path, bytes] of files) {
+    const name = Buffer.from(path)
+    const compressed = deflateRawSync(bytes)
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50)
+    local.writeUInt16LE(20, 4)
+    local.writeUInt16LE(0x800, 6)
+    local.writeUInt16LE(8, 8)
+    local.writeUInt16LE(0x21, 12)
+    local.writeUInt32LE(crc32(bytes), 14)
+    local.writeUInt32LE(compressed.length, 18)
+    local.writeUInt32LE(bytes.length, 22)
+    local.writeUInt16LE(name.length, 26)
+    const central = Buffer.alloc(46)
+    central.writeUInt32LE(0x02014b50)
+    central.writeUInt16LE(20, 4)
+    local.copy(central, 6, 4)
+    central.writeUInt32LE(offset, 42)
+    entries.push(local, name, compressed)
+    directory.push(central, name)
+    offset += local.length + name.length + compressed.length
+    size += central.length + name.length
+  }
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50)
+  end.writeUInt16LE(files.size, 8)
+  end.writeUInt16LE(files.size, 10)
+  end.writeUInt32LE(size, 12)
+  end.writeUInt32LE(offset, 16)
+  return Buffer.concat([...entries, ...directory, end]).toString('base64')
 }

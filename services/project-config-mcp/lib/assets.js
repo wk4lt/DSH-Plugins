@@ -1,6 +1,5 @@
 const stages = ['需求分析', '方案设计', '编码实现', '测试验证'],
-  files = ['requirements.md', 'design.md', 'changes.md', 'test-report.md'],
-  faces = ['search', 'arch', 'code', 'test']
+  files = ['requirements.md', 'design.md', 'changes.md', 'test-report.md']
 export const data = [
   [
     'Context',

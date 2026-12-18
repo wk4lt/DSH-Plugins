@@ -124,7 +124,7 @@ function runtime(env) {
   const api = studio(ctx, env.cache, () => env.cfg, new Map([['standard', '[]']]))
   const read = async (id) => {
     const scope = parents.get(id)
-    const candidate = (await provider.list({ scope })).find((c) => c.name === 'studio-review')
+    const candidate = (await provider.list({ scope })).find((c) => c.name === 'cpp-code-review')
     assert(candidate)
     return (await provider.get(candidate, { scope })).content
   }
@@ -154,8 +154,8 @@ test('parallel sessions share files, keep separate choices and pin old versions 
   const a = r.parents.get('A'),
     b = r.parents.get('B')
   assert.equal(r.prompts.section.text({ agent: a }), '')
-  assert.deepEqual((await op('view', 'A')).skillNames, ['studio-review'])
-  assert.deepEqual((await op('view', 'B')).skillNames, ['studio-criteria'])
+  assert.deepEqual((await op('view', 'A')).skillNames, ['cpp-code-review'])
+  assert.deepEqual((await op('view', 'B')).skillNames, ['criteria'])
   assert.equal(await r.provider.get((await r.provider.list({ scope: a }))[0], { scope: b }), undefined)
   await assert.rejects(select(['req', 'qa']))
   await assert.rejects(select(['standard', 'review']))
@@ -236,4 +236,21 @@ test('corrupt object rejected before selection changes, cache cleanup', async (t
   e.cache.limit = 1
   await r.select([])
   assert.equal(e.cache.stats(e.scope).count, 2)
+})
+
+test('a pinned session can lazily fetch the entry and attachment after deleting its version', async (t) => {
+  const e = await setup(t),
+    r = runtime(e)
+  const m = await e.published(1)
+  await r.op('project', 'A', { project: e.project })
+  await r.select(['review'])
+  const catalog = JSON.parse(e.cache.bytes(e.scope, m))
+  const f = catalog.assets.find((a) => a.id === 'review').files.find((f) => f.path.endsWith('checklist.md'))
+  assert(!e.cache.has(e.scope, f.sha))
+  e.assets.pop()
+  await e.published(2)
+  const del = await e.call('/' + e.project + '/delete', { target: 1, revision: 3, published: 2, edit: 0 })
+  assert.equal(del.status, 200)
+  assert.match(await r.read('A'), /审查步骤/)
+  assert.deepEqual(await e.cache.object(e.cfg, e.project, f, f.path), skill.files.get(f.path))
 })

@@ -1,6 +1,6 @@
-# DSH Studio 插件 1.3.0-alpha.4
+# DSH Studio 插件 1.3.0-alpha.5
 
-适配 DSH **0.2.2-rc.5**，保留安装标识 `@wk4lt/dsh-software-workflow`。建议使用 Node.js 24，配套 [Studio 后台 1.3.0-alpha.1](../../services/project-config-mcp/README.md)。不需要迁移已有的 HTTP v2 项目或更新 Remote。
+适配 DSH **0.2.2-rc.5**，保留安装标识 `@wk4lt/dsh-software-workflow`。建议使用 Node.js 24，配套 [Studio 后台 1.3.0-alpha.2](../../services/project-config-mcp/README.md)。不需要迁移已有的 HTTP v2 项目或更新 Remote。
 
 **升级范围**　本版提供 Agent、Skill、Context。Workflow 仍可在后台编辑，但本版不会启动、审批、重试或恢复旧流程。请先结束旧任务。需要继续旧流程时，请使用 [alpha.1](https://github.com/wk4lt/DSH-Plugins/tree/72e882e7a2d09034ed360195af328771b9e66b07/plugins/software-workflow) 和原配置。历史消息、旧运行文件和已发布资产不会被删除。
 
@@ -40,10 +40,16 @@ dsh web
 
 ## 原生技能
 
-技能名来自资产 ID，例如 `criteria` 对应 `studio-criteria`。特殊字符、大小写或过长的 ID 会规范化并加短摘要，面板显示精确名称。同名冲突会拒绝切换。不同会话即使使用相同目录也不会共享勾选状态。不会向用户全局技能目录写文件。
+新发布的技能优先使用 `SKILL.md` 的 YAML `name` 和 `description`。模型的 `<available_skills>`、显式调用、附件读取和面板使用同一个名称。后台生成的 UUID 只用于内部引用，插件不再拼接 `studio-` 或在描述开头附加技能名。示例目录条目如下。
 
-1. 选中技能后，DSH 在下次组装请求时按当前会话更新目录。可让模型使用技能，或在用户消息中输入 `/studio-criteria` 显式调用。仅在挂载该名称且允许用户调用时生效。
-2. Native 模式通过 `skill` 读取正文。PTC 模式通过 `run_code` 调用 `tools.skill`。已移除旧的 `studio_read_skill`。当前后台的清单仅含摘要，首次读取 SKILL.md 时才解析 YAML 调用限制，因此受限技能仍可能先出现在目录中，加载时由 DSH 检查调用权限。
+```text
+- `executing-plans`: Use when executing an implementation plan.
+```
+
+名称应使用小写英文字母、数字和单个短横线分隔单词。没有声明名称的旧资产依次使用合法的展示名、包目录名或可读的旧 ID。无法得到可用名称时请补全 `name`。同一会话选中两个同名技能，或与原生技能重名时，切换会被拒绝，保留原选择。不同会话可以独立挂载，不写入全局技能目录。
+
+1. 选中技能后，DSH 在下次组装请求时按当前会话更新目录。可让模型使用技能，或在用户消息中输入 `/executing-plans` 显式调用。仅在挂载该名称且允许用户调用时生效。
+2. Native 模式通过 `skill` 读取正文。PTC 模式通过 `run_code` 调用 `tools.skill`。已移除旧的 `studio_read_skill`。新发布的目录在列举时应用 `disable-model-invocation` 和 `user-invocable`，正文仍按需加载。旧版本仅有摘要，调用限制在读取入口时生效。需要完整的 YAML 名称、多行描述和提前过滤时，请用新版后台保存草稿、发布新版本，并在插件中重新选择该项目。历史消息保持原样。
 3. 只有带额外文件的技能包会提供 `studio_read_resource`。按原生返回的资源说明传入技能名和包内精确路径。仅可分段读取已选包内的 UTF-8 附件，不能借此读取入口、执行脚本或访问本机任意文件。取消最后一个带附件的技能后收起此工具。
 
 ## 维护和缓存

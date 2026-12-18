@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { prepare, restore } from '../context.js'
-import { skillName, parseEntry } from '../native-skills.js'
+import { skillInfo, parseEntry } from '../native-skills.js'
 import { controller, registerStudio } from '../presets.js'
 const assets = [
   { type: 'Agent', id: 'alpha', name: 'Alpha', contexts: ['doc'], skills: ['help'], body: 'role' },
@@ -109,10 +109,26 @@ test('only the verbatim selected persona survives restore', async () => {
   assert.equal((await prepare(cache, { manifest, ids: ['help'] })).section, '')
 })
 
-test('stable skill aliases preserve valid ids and distinguish normalized names', () => {
-  assert.equal(skillName('cpp-review'), 'studio-cpp-review')
-  assert.notEqual(skillName('CPP_review'), skillName('cpp-review'))
-  for (const id of ['__', 'abc_99', 'a'.repeat(200)]) assert.match(skillName(id), /^[a-z0-9]+(-[a-z0-9]+)*$/)
+test('native names and folded descriptions never include generated IDs or duplicate titles', () => {
+  const a = {
+    id: 'skill-a89eb6135ea13f1642ceda383d197cb4',
+    name: 'executing-plans',
+    description: 'executing-plans · Use when executing plans.',
+  }
+  assert.deepEqual(skillInfo(a), {
+    name: 'executing-plans',
+    description: 'Use when executing plans.',
+    invocation: { userInvocable: true, modelInvocable: true },
+  })
+  const h =
+    'name: "executing-plans"\ndescription: >-\n  Use when\n  executing plans.\ndisable-model-invocation: true'
+  const info = skillInfo({ ...a, name: '计划', frontmatter: h })
+  assert.equal(info.name, 'executing-plans')
+  assert.equal(info.description, 'Use when executing plans.')
+  assert(!info.invocation.modelInvocable)
+  assert.equal(skillInfo({ ...a, name: '计划', entry: 'my-plan/SKILL.md' }).name, 'my-plan')
+  assert.throws(() => skillInfo({ ...a, name: '计划' }), /SKILL.md/)
+  assert.throws(() => skillInfo({ ...a, frontmatter: 'name: INVALID' }), /SKILL.md/)
 })
 test('frontmatter stays separate and invocation restrictions fail closed', async () => {
   const raw = '---\nname: foo\ndisable-model-invocation: true\nuser-invocable: false\n---\nBODY'

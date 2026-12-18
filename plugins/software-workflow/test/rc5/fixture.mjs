@@ -27,8 +27,18 @@ export async function fixture(ctx, root) {
   const item = (id) => assets.find((a) => a.id === id)
   for (const a of assets) if (a.type === 'Context') a.auto = false
   Object.assign(item('req'), { contexts: [], skills: [], content: 'ROLE_ALPHA' })
-  Object.assign(item('arch-b'), { contexts: ['device'], skills: ['criteria'], content: 'ROLE_BETA' })
-  item('criteria').content = 'SKILL_BODY_TEST'
+  const planId = 'skill-a89eb6135ea13f1642ceda383d197cb4'
+  Object.assign(item('arch-b'), { contexts: ['device'], skills: [planId], content: 'ROLE_BETA' })
+  item('criteria').content =
+    '---\nname: executing-plans\ndescription: executing-plans · Use when executing an implementation plan.\n---\nSKILL_BODY_TEST'
+  item('criteria').id = planId
+  assets.push({ ...item(planId), id: 'duplicate' })
+  assets.push({
+    ...item(planId),
+    id: 'private',
+    content:
+      '---\nname: private-plan\ndescription: User only.\ndisable-model-invocation: true\n---\nPRIVATE_PLAN_BODY',
+  })
   item('device').content = 'CONTEXT_DEVICE_TEST'
   item('product-a').auto = true
   item('product-a').content = 'DEFAULT_LAB'
@@ -62,6 +72,7 @@ export async function fixture(ctx, root) {
   }
   return {
     cache,
+    planId,
     choose,
     op,
     close: async () => {

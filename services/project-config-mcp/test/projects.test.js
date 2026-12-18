@@ -112,3 +112,99 @@ test('reject invalid ZIP, inconsistent preview, bad refs and malformed projects'
   await admin('', { name: 'bad', assets: data.filter((a) => a.id !== 'device') }, 400)
   await admin('', { name: '   ' }, 400)
 })
+
+test('admin annotations are private, immutable revisions and stale writes are protected', async (t) => {
+  const { admin, read, req } = await setup(t)
+  const { id } = await admin('', { name: 'Demo', assets: [skill] }, 201)
+  const path = '/' + id + '/'
+  const m = await admin(path + 'publish', { revision: 1, label: 'Initial', notes: 'Private' })
+  const command = { revision: 1, published: 1, target: 1, edit: 0 }
+  await req('admin/projects' + path + 'releases/1', null, 'read', 401)
+  await read(path + 'releases/1', 404)
+  await read(path + 'objects/1', 404)
+  await admin(path + 'delete', command, 409)
+  await admin(path + 'rollback', command, 409)
+  await admin(path + 'annotate', { ...command, label: 'x'.repeat(121) }, 400)
+  await admin(path + 'annotate', { ...command, label: 'A', notes: 'Admin only', sha: 'oops', assets: [] })
+  await admin(path + 'annotate', command, 409)
+  assert.deepEqual(await read(path + 'manifest'), m)
+  assert(!('notes' in m))
+  const [r] = (await admin(path + 'releases')).releases
+  assert.equal(r.label, 'A')
+  assert.equal(r.notes, 'Admin only')
+  assert(!('archives' in r))
+  const detail = await admin(path + 'releases/1')
+  assert.equal(detail.assets[0].content, skill.content)
+  assert(!('zip' in detail.assets[0]))
+  assert.equal(detail.assets[0].files.length, skill.paths.length)
+  await admin(path + 'assets', { revision: 1, assets: [] })
+  await admin(path + 'publish', { revision: 2, published: 1 })
+  await admin(path + 'delete', { ...command, revision: 2, edit: 1 }, 409)
+  await admin(path + 'restore', { ...command, published: 2, edit: 1 }, 409)
+  await admin(path + 'delete', { ...command, published: 2, revision: 2 }, 409)
+  await admin(path + 'delete', { ...command, published: 2, revision: 2, target: '../1' }, 404)
+})
+
+test('rollback republishes verified history without touching draft, restore keeps the original ZIP', async (t) => {
+  const { admin, read, dataDir } = await setup(t)
+  const { id } = await admin('', { name: 'A', summary: 'first', assets: [...data, skill] }, 201)
+  const path = '/' + id + '/'
+  const v1 = await admin(path + 'publish', { revision: 1 })
+  await admin('/' + id, { revision: 1, name: 'B' })
+  await admin(path + 'assets', { revision: 2, assets: [] })
+  await admin(path + 'publish', { revision: 3 })
+  await admin('/' + id, { revision: 3, name: 'WIP' })
+  const command = { target: 1, revision: 4, published: 2, edit: 0 }
+  const v3 = await admin(path + 'rollback', command)
+  assert.equal(v3.revision, 3)
+  assert.equal(v3.name, 'A')
+  assert.equal(v3.draft, null)
+  assert.deepEqual(
+    (await read(path + 'objects/' + v3.sha)).assets,
+    (await read(path + 'objects/' + v1.sha)).assets,
+  )
+  assert.equal((await admin('/' + id)).name, 'WIP')
+  await admin(path + 'publish', { revision: 4, published: 2 }, 409)
+  await admin(path + 'delete', { ...command, published: 3 })
+  await admin(path + 'releases/1', null, 404)
+  const restored = await admin(path + 'restore', { ...command, target: 3, published: 3 })
+  assert.equal(restored.revision, 5)
+  assert.equal(restored.name, 'A')
+  assert.equal(restored.summary, 'first')
+  assert.deepEqual(restored.assets.at(-1), skill)
+  assert.deepEqual(
+    restored.assets.find((a) => a.id === 'design'),
+    data.find((a) => a.id === 'design'),
+  )
+  assert.equal((await read(path + 'manifest')).revision, 3)
+  await admin(path + 'assets', { revision: 5, assets: [] })
+  const latest = await admin(path + 'publish', { revision: 6, published: 3 })
+  assert.equal(latest.revision, 4)
+  const archive = join(dataDir, 'projects-v2', id, 'archives', digest(zip))
+  assert.deepEqual(readFileSync(archive), zip)
+  await admin(path + 'delete', { target: 3, revision: 6, published: 4, edit: 0 })
+  assert.throws(() => readFileSync(archive), { code: 'ENOENT' })
+  assert.deepEqual(
+    (await admin(path + 'releases')).releases.map((r) => r.revision),
+    [4, 2],
+  )
+})
+
+test('legacy unpacked ZIP restores all files, corrupt objects leave draft and latest unchanged', async (t) => {
+  const { admin, read, dataDir } = await setup(t)
+  const { id } = await admin('', { name: 'A', assets: [skill] }, 201)
+  const path = '/' + id + '/',
+    dir = join(dataDir, 'projects-v2', id)
+  const v1 = await admin(path + 'publish', { revision: 1 })
+  writeFileSync(join(dir, 'v1.json'), JSON.stringify(v1))
+  await admin(path + 'assets', { revision: 1, assets: [] })
+  const v2 = await admin(path + 'publish', { revision: 2 })
+  const cmd = { target: 1, revision: 2, published: 2, edit: 0 }
+  const restored = await admin(path + 'restore', cmd)
+  assert.deepEqual(unpack(restored.assets[0].zip).files, pkg.files)
+  const ref = (await read(path + 'objects/' + v1.sha)).assets[0].files.at(-1)
+  writeFileSync(join(dir, 'objects', ref.sha), 'corrupt')
+  for (const op of ['restore', 'rollback']) await admin(path + op, { ...cmd, revision: 3 }, 400)
+  assert.equal((await admin('/' + id)).revision, 3)
+  assert.deepEqual(await read(path + 'manifest'), v2)
+})

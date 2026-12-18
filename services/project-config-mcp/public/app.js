@@ -91,7 +91,7 @@ const areas = [
   ['Agent', 'Agent', 'chat', '维护专家指令和关联资产'],
   ['Context', 'Context', 'file', '管理项目知识与开发规范'],
   ['Skill', 'Skill', 'box', '查看技能包、脚本和模板'],
-  ['versions', '版本管理', 'refresh', '发布已保存的研发资产，查看历史版本'],
+  ['versions', '版本管理', 'refresh', '发布草稿、对比历史内容或恢复指定版本'],
   ['settings', '系统设置', 'settings', '服务连接与访问控制'],
 ]
 const changed = () => draft && JSON.stringify(draft) !== initial
@@ -396,48 +396,6 @@ async function navigate() {
   if (page === 'versions') return versions()
   if (filter !== page || !draft) choose(page, by(page)[0]?.id, true)
   else render()
-}
-async function versions() {
-  $('versions').textContent = '正在读取版本记录…'
-  const { releases } = await api('releases')
-  if (page !== 'versions') return
-  published = releases[0]?.revision || 0
-  $('versions').innerHTML =
-    '<article class="sheet"><div class="releaseHead"><h2>草稿修订 ' +
-    rev +
-    '</h2>' +
-    '<button class="btn btn-primary" onclick="publishAssets()">发布版本</button></div>' +
-    '<p>包含 ' +
-    types.map((t) => t + ' × ' + by(t).length).join('　') +
-    '。发布仅影响当前项目。</p></article>' +
-    '<article class="sheet"><h2>发布记录</h2>' +
-    (releases
-      .map(
-        (r) =>
-          '<div class="releaseRow"><b>v' +
-          r.revision +
-          '</b><span>' +
-          (r.revision === published ? '当前版本' : '历史版本') +
-          '</span><time>' +
-          new Date(r.time).toLocaleString('zh-CN', { hour12: false }) +
-          '</time><code title="' +
-          esc(r.sha) +
-          '">' +
-          esc(r.sha.slice(0, 12)) +
-          '</code></div>',
-      )
-      .join('') || '<p>暂无已发布版本</p>') +
-    '</article>'
-}
-async function publishAssets() {
-  if (changed()) return toast('请先保存 ' + filter + ' 中的修改，再发布版本。', 'error')
-  if (!confirm('将已保存的研发资产发布给插件？')) return
-  published = (await api('publish', { revision: rev })).revision
-  project.publishedDraft = rev
-  if (page === 'projects') overview()
-  toast('已发布 v' + published, 'success')
-  if (page === 'versions') return versions()
-  if (types.includes(page)) render()
 }
 async function removeAsset() {
   if (!confirm('从草稿中删除 ' + draft.name + '？')) return

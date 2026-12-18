@@ -915,18 +915,6 @@ dt {
   margin: 0;
   overflow-wrap: anywhere;
 }
-.releaseRow {
-  display: grid;
-  grid-template-columns: 1fr 1fr 2fr 1.2fr;
-  gap: 12px;
-  border-top: 1px solid var(--border);
-  padding: 16px 0;
-  align-items: center;
-}
-.releaseRow:first-of-type span {
-  color: var(--primary);
-  font-weight: 600;
-}
 #root,
 #modal {
   overflow-wrap: anywhere;
@@ -1399,9 +1387,6 @@ dialog:has(#stored) {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
   }
-  .releaseRow {
-    grid-template-columns: 1fr 1fr;
-  }
   .empty-card {
     padding: 20px;
   }
@@ -1549,4 +1534,134 @@ body {
 .dialogError {
   color: #bd3936;
   font-size: 14px;
+}
+
+.historyScroll {
+  overflow-x: auto;
+  margin-top: 18px;
+}
+.historyTable {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 14px;
+}
+.historyTable :is(th, td) {
+  padding: 14px 10px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  min-width: 96px;
+}
+.historyTable th {
+  color: var(--text-muted);
+  background: #f5f8f9;
+  white-space: nowrap;
+}
+.historyTable time,
+.historyTable small {
+  display: block;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.historyTable time {
+  width: 94px;
+}
+.historyTable td:first-child {
+  width: 16%;
+}
+.historyTable .releaseNotes {
+  min-width: 155px;
+  white-space: pre-wrap;
+}
+.releaseActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 197px;
+}
+.liveVersion {
+  color: var(--primary);
+  white-space: nowrap;
+}
+#modal .removeVersion {
+  background: #b73c32;
+  color: white;
+}
+#modal:has(.releaseView) {
+  width: min(990px, 95vw);
+}
+.releaseView details {
+  border-top: 1px solid var(--line);
+  padding: 14px 0;
+}
+.releaseView summary {
+  font-weight: 600;
+}
+.compareGrid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pairView .compareGrid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.releaseView .projectForm {
+  padding: 0 0 16px;
+  position: sticky;
+  top: -22px;
+  background: white;
+}
+#modal .compareField {
+  margin-top: 12px;
+}
+#modal .compareField pre {
+  max-height: 330px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  background: #f4f7f9;
+  color: #193542;
+  border-radius: 8px;
+  margin: 6px 0;
+  font-size: 13px;
+}
+
+@media (max-width: 800px) {
+  .historyTable,
+  .historyTable tbody {
+    display: block;
+  }
+  .historyTable thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .historyTable tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+    padding: 16px 0;
+    border-top: 1px solid var(--line);
+  }
+  .historyTable tr td,
+  .historyTable tr td:first-child {
+    display: block;
+    padding: 0;
+    border: 0;
+    width: auto;
+    min-width: 0;
+  }
+  .historyTable td:nth-child(4) {
+    grid-area: 1 / 2;
+    font-size: 13px;
+  }
+  .historyTable td:is(:nth-child(2), :nth-child(3), :last-child) {
+    grid-column: 1/-1;
+  }
+  .historyTable time {
+    width: auto;
+  }
 }
