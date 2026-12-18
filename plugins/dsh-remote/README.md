@@ -1,6 +1,6 @@
-# DSH 远程工作区 0.1.14
+# DSH 远程工作区 0.1.15
 
-适配 DSH **0.2.2-rc.5**。本版为工作区全量上传和下载增加 Tar 流式传输、后台进度恢复和取消。使用前请阅读[覆盖规则](#工作区全量传输)。
+适配 DSH **0.2.2-rc.5**。本版修复了下载目录遇到符号链接或特殊文件时中断的问题。使用前请阅读[覆盖规则](#工作区全量传输)。
 
 在 DSH 中打开 SSH 服务器上的项目目录。可选择已有本地 checkout 作为同步目录。
 
@@ -17,7 +17,14 @@ dsh web
 
 ### Windows 桌面版和内网镜像
 
-完全退出 DSH Desktop 后，在最新源码的仓库根目录用桌面版注册的 `dsh` 命令安装。将下面的地址替换成内网现有的 npm 镜像。浏览器版使用 `--profile web`。
+完全退出 DSH Desktop 后，在最新源码的仓库根目录用桌面版注册的 `dsh` 命令安装。首次安装只运行第二条命令。升级时请依次运行两条命令。浏览器版使用 `--profile web`。
+
+```powershell
+dsh plugin --profile desktop remove @wk4lt/dsh-remote
+dsh plugin --profile desktop add 'file:./plugins/dsh-remote'
+```
+
+如需指定内网 npm 镜像，将下面的地址替换成实际地址，用以下命令代替上面的安装命令。
 
 ```powershell
 $Registry = 'https://npm-mirror.example.internal/'
@@ -26,11 +33,11 @@ dsh plugin --profile desktop add 'file:./plugins/dsh-remote' --registry $Registr
 
 源码可以直接从 ZIP 解压使用。保留 `file:` 前缀，profile 安装器会安装插件的运行依赖。裸目录路径默认会创建 `link:`，此时依赖必须已经安装在源码目录里。
 
-**从旧版升级**时，`git pull` 只更新源码目录，通过 `file:` 安装到 profile 的副本需要重装。先执行 `dsh plugin --profile desktop remove @wk4lt/dsh-remote`，再从新源码目录执行上面的安装命令。重新打开 DSH 后，在插件详情确认 `@wk4lt/dsh-remote` 为 `0.1.14`，远程会话顶部的主机标记菜单应显示「全量下载」和「全量上传」。
+**从旧版升级**时，`git pull` 只更新源码目录，通过 `file:` 安装到 profile 的副本需要重装。重新打开 DSH 后，在插件详情确认 `@wk4lt/dsh-remote` 为 `0.1.15`，远程会话顶部的主机标记菜单应显示「全量下载」和「全量上传」。
 
 插件随包提供裁剪后的 `ssh2@1.17.0`，不包含原生加速模块或安装构建脚本，无需批准 pnpm 构建脚本。加密使用 Node 内置 OpenSSL，Poly1305 使用上游 JavaScript/WebAssembly 实现；SSH/SFTP 功能完整，大批量传输可能略慢于原生加速版本。来源、裁剪内容和升级流程见 [vendor/ssh2/VENDOR.md](vendor/ssh2/VENDOR.md)。
 
-重新打开 DSH 后，在「设置 → 远程工作区」检查「远程服务器」和「目录映射」两栏。运行依赖由内网镜像提供，Host peer 依赖由当前 DSH 提供。安装步骤可以直接使用仓库自带的 `package.json`。
+重新打开 DSH 后，在「设置 → 远程工作区」检查「远程服务器」和「目录映射」两栏。运行依赖从配置的 npm 源获取，Host peer 依赖由当前 DSH 提供。安装步骤可以直接使用仓库自带的 `package.json`。
 
 ## 使用
 
@@ -57,6 +64,7 @@ dsh plugin --profile desktop add 'file:./plugins/dsh-remote' --registry $Registr
 - 点击「取消传输」可停止当前任务。SFTP 回退模式下，正在处理的文件可能要等本次操作返回。已完成的文件保留。没有整棵目录回滚或断点续传。
 - 断开界面连接后，插件仅重新查询任务状态，避免重复提交覆盖操作。同一个本地目录的第二个工作区按钮任务会被拒绝。修改目录映射后请重新打开远程工作区。
 - 默认排除 `.git/`、`build/`、`node_modules/`、`*.log` 等，完整规则见 [ignore.js](lib/ignore.js)。附加规则写入 `$DSH_HOME/remote-workspaces/.dsh-remote-ignore`，每行一条，不支持 `!` 反选。两端使用相同的排除规则。
+- 全量下载与侧栏目录下载扫描远端子项时跳过符号链接、命名管道、套接字和设备文件，完成后显示跳过数量。不会跟随链接或删除本地同名文件。比如远端的 `runtime/bin/python` 指向 `python3` 时，下载会跳过该链接，普通文件 `python3` 仍按原规则传输。下载结果不能直接还原依赖这些链接的 Linux 运行环境。上传规则保持不变。
 - 保留空目录，不设文件数量和目录层级上限。默认跳过超过 50 MiB 的单个文件，并在任务结果里报告。超大目录仍受内存、路径长度、可用空间等实际条件限制。
 - 模型工具 `rw_sync` 和 `rw_push` 使用相同的全量传输引擎。可传 `dryRun: true` 通过 SFTP 预估文件数，或传 `async: true` 交给工具任务队列。会话顶部按钮使用独立的可查询后台任务。
 
@@ -69,7 +77,7 @@ dsh plugin --profile desktop add 'file:./plugins/dsh-remote' --registry $Registr
 
 Windows 本地无需安装 Python、Tar 或 rsync。远端助手随 SSH 命令发送，使用 Python 标准库，无需部署常驻服务。支持插件内置 ssh2 和系统 OpenSSH。安装插件时需要从 npm 或内网镜像获取 `tar-stream@3.3.0` 及其依赖。
 
-快传不创建完整压缩包。每个普通文件先写入同目录临时文件，完成后替换目标，保留现有目标的普通权限位。快传拒绝路径穿越、符号链接和特殊文件，遇到这些条目会报错并停止。传输途中源文件变化可能导致失败，建议暂停构建或排除生成目录。SFTP 上传仍采用原有直接写入方式，中断时需检查正在写入的文件。
+快传不创建完整压缩包。每个普通文件先写入同目录临时文件，完成后替换目标，保留现有目标的普通权限位。快传仍拒绝路径穿越、压缩包中的链接条目以及写入目标端的符号链接。传输途中源文件变化可能导致失败，建议暂停构建或排除生成目录。SFTP 上传仍采用原有直接写入方式，中断时需检查正在写入的文件。
 
 ### 配置与排错
 
@@ -84,8 +92,9 @@ Windows 本地无需安装 Python、Tar 或 rsync。远端助手随 SSH 命令�
 
 1. 遇到 `Failed to fetch`，先重新打开原会话的主机菜单查询任务。状态未知时先核对目标端文件，再决定是否重传。界面请求失败不能证明远端没写入。
 2. 若一直显示 SFTP，在远端执行 `python3 -I -c 'import gzip, tarfile, sys; print(sys.version)'`，确认版本和模块可用。检查账号是否只允许 SFTP，或登录脚本是否向标准输出打印欢迎消息。
-3. 若显示解包失败，检查当前文件的类型、目标目录写权限、剩余空间，以及 Windows 是否有同名文件被占用。快传开始后发生错误不会自动用 SFTP 再覆盖一遍。
-4. 日志和反馈请包含插件版本、DSH 版本、后端种类、方向、面板传输方式和失败阶段。请去掉密码、密钥和真实主机信息。
+3. 旧版若出现 `transfer: not a regular file or directory: runtime/bin/python`，请确认插件详情中的版本已更新到 0.1.15。无需删除远程链接。
+4. 若显示解包失败，检查当前文件的类型、目标目录写权限、剩余空间，以及 Windows 是否有同名文件被占用。快传开始后发生错误不会自动用 SFTP 再覆盖一遍。
+5. 日志和反馈请包含插件版本、DSH 版本、后端种类、方向、面板传输方式和失败阶段。请去掉密码、密钥和真实主机信息。
 
 ## 开发与测试
 

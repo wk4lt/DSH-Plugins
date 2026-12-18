@@ -278,12 +278,13 @@ export function createFsRoutes({
                 if (stats.errors.length > 10) details.push(`${stats.errors.length - 10} more paths failed`)
                 if (stats.skippedLarge) details.push(`${stats.skippedLarge} file(s) exceeded the size limit`)
                 if (details.length) {
+                  if (stats.skippedSpecial) details.push(stats.skippedSpecial + ' link(s) or special file(s) skipped')
                   const error = `Downloaded ${stats.files} file(s) to ${local}.\n${details.join('\n')}`
                   const status = stats.errors.some(e => e.code !== 'LOCAL_PATH') ? 500 : 409
                   return sendJson(res, status, { ok: false, error, local, files: stats.files })
                 }
                 audit('download', `download ${p}`, 0, b)
-                return sendJson(res, 200, { ok: true, bytes: stats.bytes, local, files: stats.files })
+                return sendJson(res, 200, { ok: true, bytes: stats.bytes, local, files: stats.files, skippedSpecial: stats.skippedSpecial })
               }
               mkdirSync(path.dirname(local), { recursive: true })
               const start = Date.now()

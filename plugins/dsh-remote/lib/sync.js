@@ -66,7 +66,7 @@ export async function transferTree(sftp, remoteDir, localDir, {
   upload = false, dryRun = false, maxFileBytes = 0, isIgnored = () => false,
   workspaceRoot = remoteDir, progress = () => {}, signal,
 } = {}) {
-  const stats = { files: 0, bytes: 0, skippedLarge: 0, errors: [] }
+  const stats = { files: 0, bytes: 0, skippedLarge: 0, skippedSpecial: 0, errors: [] }
   const files = []
   const dirs = [{ local: localDir, remote: remoteDir }]
   let totalBytes = 0
@@ -93,6 +93,13 @@ export async function transferTree(sftp, remoteDir, localDir, {
           const rel = relPathUnder(workspaceRoot, rp)
           if (rel === null || !usableLocalName(name)) throw new Error('invalid transfer path')
           if (isIgnored(rel, directory)) continue
+          // Skip identified source links and special files only. Missing type
+          // metadata and unsafe destination paths must still report an error.
+          if (!upload && (attr.isSymbolicLink?.() || attr.isFIFO?.() || attr.isSocket?.()
+            || attr.isCharacterDevice?.() || attr.isBlockDevice?.())) {
+            stats.skippedSpecial++
+            continue
+          }
           const lp = path.join(local, name)
           if (!localEntryMatches(lp, directory)) {
             throw Object.assign(new Error(directory ? 'expected a safe local directory path' : 'expected a safe local file path'), { code: 'LOCAL_PATH' })

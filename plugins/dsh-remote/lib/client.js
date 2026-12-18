@@ -331,6 +331,7 @@ window.__ModuleLoader__.load({
         'transfer.stopping': '正在取消…',
         'transfer.unknown': '未找到任务，结果未知。请检查目标目录后再操作。',
         'transfer.reconnect': '正在重新查询后台任务，请勿重复覆盖。',
+        'transfer.special': '已跳过 {count} 个链接或特殊文件',
         'transfer.done': '100% · 已完成 · {count} 个文件 · {size}',
         'transfer.hint': '直接覆盖目标端同名文件，保留目标端独有文件。',
         'explorer.loading': '加载中…',
@@ -615,6 +616,7 @@ window.__ModuleLoader__.load({
         'transfer.stopping': 'Cancelling…',
         'transfer.unknown': 'Task not found. Verify the destination before retrying.',
         'transfer.reconnect': 'Reconnecting to the transfer. Do not submit again.',
+        'transfer.special': 'Skipped {count} link(s) or special file(s)',
         'transfer.done': '100% · Complete · {count} files · {size}',
         'transfer.hint': 'Overwrites matching files. Keeps destination-only files.',
         'explorer.loading': 'Loading…',
@@ -2328,6 +2330,13 @@ window.__ModuleLoader__.load({
       return (n / 1048576).toFixed(1) + ' MiB'
     }
 
+    function transferReceipt(result) {
+      const parts = [tr('transfer.done', { count: result.files, size: formatBytes(result.bytes) })]
+      if (result.method) parts.push(result.method)
+      if (result.skippedSpecial) parts.push(tr('transfer.special', { count: result.skippedSpecial }))
+      return parts.join(' · ')
+    }
+
     function transferStatus(p) {
       if (!p) return null
       const active = p.phase === 'transfer'
@@ -2461,7 +2470,7 @@ window.__ModuleLoader__.load({
           warning && h('p',{role:'alert'},warning),
           pending && transferStatus({...job.progress,upload:job.direction==='push'}),
           job && !pending && h('pre',{role:receipt?.ok?'status':'alert',style:{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}},
-            receipt?.ok ? tr('transfer.done',{count:receipt.files,size:formatBytes(receipt.bytes)})+(receipt.method?' · '+receipt.method:'')
+            receipt?.ok ? transferReceipt(receipt)
             : job.error || receipt?.text || tr('transfer.unknown')))
       }
     }
@@ -2931,7 +2940,7 @@ window.__ModuleLoader__.load({
         const body = withSessionBody({ op, ...payload }, sessionId)
         const request = op === 'download' ? transfer.run('/dsh-remote/fs', body) : api('POST', '/dsh-remote/fs', body)
         return request.then(result => {
-            if (op === 'download') setReceipt(tr('transfer.done', { count: result.files, size: formatBytes(result.bytes) }))
+            if (op === 'download') setReceipt(transferReceipt(result))
             setErr('')
             if (refreshParent) {
               dataRef.current = {}

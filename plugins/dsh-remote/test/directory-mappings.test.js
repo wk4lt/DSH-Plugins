@@ -236,6 +236,7 @@ test('explicit mappings route existing checkouts and preserve the mirror workflo
     assert.match((await run('rw_sync', { dryRun: true })).text, /WOULD download 3 file/)
     const transferId = 'ab'.repeat(16)
     const progress = async () => (await host.call('/dsh-remote/transfer-progress?id=' + transferId, { method: 'GET' })).json.progress
+    ssh.fs.symlink('/projects/alpha/new.txt', '/projects/alpha/python')
     const pendingPull = host.call('/dsh-remote/sync-workspace', {
       body: { sessionId: session.id, direction: 'pull', transferId },
     })
@@ -248,6 +249,10 @@ test('explicit mappings route existing checkouts and preserve the mirror workflo
     assert.equal(await progress(), null)
     assert(phases.has('transfer'))
     assert.equal(firstPull.json.files, 3)
+    assert.equal(firstPull.json.ok, true, firstPull.raw)
+    assert.equal(firstPull.json.skippedSpecial, 1)
+    assert.equal(existsSync(path.join(local, 'python')), false)
+    ssh.fs.entries.delete('/projects/alpha/python')
     assert.equal(firstPull.status, 200, firstPull.raw)
     assert.match(firstPull.json.text, /Downloaded 3 file/)
     const changedFile = path.join(local, 'changed.txt')
@@ -383,7 +388,9 @@ test('sidebar download merges a remote directory into its existing mapped local 
     sessionId: 'mapped', op: 'download', path: filename,
   } })
 
+  ssh.fs.symlink('/missing', remoteDir + '/broken')
   const result = await download(remoteDir)
+  assert.equal(result.json.skippedSpecial, 1, result.raw)
   assert.equal(result.status, 200, result.raw)
   assert.equal(result.json.local, directory)
   assert.equal(result.json.files, 2)

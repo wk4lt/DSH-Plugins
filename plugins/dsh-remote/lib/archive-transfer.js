@@ -103,9 +103,9 @@ async function* payload(stream, state, report) {
     prefix = Buffer.concat([prefix, end === -1 ? chunk : chunk.subarray(0, end)])
     if (prefix.length > 4096) throw Error('目录统计信息异常')
     if (end === -1) continue
-    const { total, totalBytes, skippedLarge } = JSON.parse(prefix.toString())
-    if (![total, totalBytes, skippedLarge].every(validCount)) throw Error('目录统计信息无效')
-    Object.assign(state, { total, totalBytes, skippedLarge, phase: 'transfer' })
+    const { total, totalBytes, skippedLarge, skippedSpecial = 0 } = JSON.parse(prefix.toString())
+    if (![total, totalBytes, skippedLarge, skippedSpecial].every(validCount)) throw Error('目录统计信息无效')
+    Object.assign(state, { total, totalBytes, skippedLarge, skippedSpecial, phase: 'transfer' })
     report('')
     prefix = null
     yield chunk.subarray(end + 1)
@@ -180,7 +180,7 @@ export async function transferWorkspace(pool, remote, root, options) {
     timer,
     started = 0,
     last = 0
-  const state = { phase: 'scan', total: 0, totalBytes: 0, done: 0, bytes: 0, skippedLarge: 0, method: 'tar.gz' }
+  const state = { phase: 'scan', total: 0, totalBytes: 0, done: 0, bytes: 0, skippedLarge: 0, skippedSpecial: 0, method: 'tar.gz' }
   function report(current) {
     state.current = current
     const now = Date.now()
@@ -259,6 +259,7 @@ export async function transferWorkspace(pool, remote, root, options) {
       files: state.done,
       bytes: state.bytes,
       skippedLarge: state.skippedLarge,
+      skippedSpecial: state.skippedSpecial,
       errors: [],
       method: state.method,
     }

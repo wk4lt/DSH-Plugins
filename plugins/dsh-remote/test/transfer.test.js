@@ -136,9 +136,10 @@ test('workspace chip recovers a dropped start acknowledgement and progress witho
   offline = false
   dialog = await show()
   assert.match(ui.text(await render()), /tar.gz/)
-  job = { ...job, status: 'done', result: { ok: true, files: 2, bytes: 1024, method: 'tar.gz' } }
+  job = { ...job, status: 'done', result: { ok: true, files: 2, bytes: 1024, method: 'tar.gz', skippedSpecial: 2 } }
   await ui.fireIntervals()
   assert.match(ui.text(await render()), /已完成/)
+  assert.match(ui.text(await render()), /已跳过 2 个链接或特殊文件/)
   assert(!ui.intervals().includes(600))
   assert.equal(starts, 1)
   await ui.button(ui.components(await render())[0].props.footer, /全量上传/).el.props.onClick()

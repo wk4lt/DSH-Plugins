@@ -46,7 +46,7 @@ def send():
     filters = [re.compile(rule) for rule in config['exclude']]
     entries = []
     dirs = ['']
-    n = size = skipped = 0
+    n = size = skipped = special = 0
     for parent in dirs:
         fd = directory(components(parent) if parent else [])
         try:
@@ -65,11 +65,13 @@ def send():
                     n += 1
                     size += st.st_size
                 else:
-                    raise ValueError('not a regular file or directory: ' + rel)
+                    # Never open links, FIFOs, sockets or devices in a directory pull.
+                    special += 1
+                    continue
                 entries.append((rel, st))
         finally:
             os.close(fd)
-    sink.write((json.dumps(dict(total=n, totalBytes=size, skippedLarge=skipped))+'\n').encode())
+    sink.write((json.dumps(dict(total=n, totalBytes=size, skippedLarge=skipped, skippedSpecial=special))+'\n').encode())
     sink.flush()
     with gzip.GzipFile(fileobj=sink, mode='wb', compresslevel=1) as zipped:
         with tarfile.open(fileobj=zipped, mode='w|', bufsize=65536) as tar:

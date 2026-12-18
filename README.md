@@ -55,9 +55,11 @@ node services/project-config-mcp/server.js --data-dir /path/to/old-data
 
 迁移工具保留原文件，只导入草稿，同名项目跳过。原全局资产会放入「旧版资产 · 待分配」，可从目标项目复制所需内容及其依赖。请检查资料中的路径和敏感信息，再按项目分别发布。原插件连接信息默认处于关闭状态，升级后需重新启用并保存。
 
-## dsh-remote 0.1.14
+## dsh-remote 0.1.15
 
-本版针对 **DSH 0.2.2-rc.5**。在仓库根目录使用以下命令安装 Web 插件。
+适配 **DSH 0.2.2-rc.5**。全量下载和侧栏目录下载遇到符号链接、命名管道等特殊文件时会跳过这些条目，继续下载普通文件，完成后显示跳过数量。被跳过的条目不会覆盖本地同名文件。上传规则保持不变。
+
+在仓库根目录执行以下命令安装 Web 插件。通过 `file:` 安装旧版的用户需要[重新安装插件](plugins/dsh-remote/README.md#安装)，仅更新源码不会替换已安装的副本。
 
 ```sh
 dsh plugin --profile web add file:./plugins/dsh-remote

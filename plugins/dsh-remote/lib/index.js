@@ -1857,6 +1857,7 @@ export async function apply(ctx, config) {
           })
           const verb = args.dryRun ? (upload ? 'WOULD upload' : 'WOULD download') : (upload ? 'Uploaded' : 'Downloaded')
           const lines = [verb + ' ' + stats.files + ' file(s) → ' + (upload ? b.ws : local)]
+          if (stats.skippedSpecial) lines.push(stats.skippedSpecial + ' link(s) or special file(s) skipped')
           if (stats.skippedLarge) lines.push(stats.skippedLarge + ' too large (limit ' + config.maxFileBytes + ' bytes)')
           if (stats.errors.length) {
             lines.push(stats.errors.length + ' error(s)')
@@ -3685,7 +3686,7 @@ export async function apply(ctx, config) {
             exec.transferSignal = signal
             exec.onTransferProgress = progress
             exec.onTransferResult = stats => {
-              summary = { files: stats.files, bytes: stats.bytes, failed: stats.errors.length, skipped: stats.skippedLarge, method: stats.method }
+              summary = { files: stats.files, bytes: stats.bytes, failed: stats.errors.length, skipped: stats.skippedLarge, skippedSpecial: stats.skippedSpecial, method: stats.method }
             }
             const result = await tools.find(tool => tool.name === operation).execute({}, exec)
             return { ok: !summary.failed && !summary.skipped, text: result.text, ...summary }
