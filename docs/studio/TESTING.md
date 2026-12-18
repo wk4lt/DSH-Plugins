@@ -1,25 +1,52 @@
-# DSH Studio 1.3.0-alpha.1 验证范围
+# DSH Studio 1.3.0-alpha.4 验证记录
 
-验证使用 Linux、Node.js 24.24.0、DSH Web 0.2.2-rc.5 和 Chromium。模型服务为本地模拟的 OpenAI 兼容端点，按脚本返回工具调用和示例文本。未连接真实模型，未在 Windows Desktop 执行安装。
+2026-12-18，以 `72e882e7` 为基线。Linux x86_64、Node 24.24.0、DSH Web 0.2.2-rc.5、Studio 后台 1.3.0-alpha.1、Remote 0.1.15。使用全新临时配置、回环 SSH 服务和模拟 Messages 端点。实测 DSH 适配器发出的 HTTP 请求与工具执行结果。模型端按脚本返回响应。
 
-## 实际运行
+## 实测结果
 
-- 分别从打包文件和仓库插件源码安装到全新 Web 配置，启动 DSH Web。选择工作区、项目和 C++ 开发专家，打开开发者模式，发送消息。
-- 实际面板记录的 section 和 context 均能在两次模型请求中逐字找到。项目简介未进入请求。第一次请求未包含 SKILL.md 正文。模型调用 studio_read_skill 后，第二次请求包含工具返回的正文。[实际注入截图](context.png)。
-- 运行两步「独立方案设计」，第二步收到 requirements.md 文本，审批前状态为 waiting，确认后为 completed。面板可回看两个子会话的输入。
-- 管理台新建项目、拖入示例 ZIP、预览 SKILL.md 与 check.py 源码、发布版本、跨项目复制工作流及其依赖。
+| 范围 | 结果 | 检查内容 |
+| --- | --- | --- |
+| Studio 插件 | 13 项通过 | 预设回滚、角色原文、去重、并发会话、离线绑定、缓存校验、旧选择兼容、设置密钥和技能元数据 |
+| 后台服务 | 4 项通过 | 项目、发布版本、迁移、权限与 ZIP 校验 |
+| Remote 原有测试 | 25 项通过 | 在临时目录运行，单独统计 |
+| [rc.5 集成测试](../../plugins/software-workflow/test/rc5/acceptance.mjs) | 23 组通过，47 次请求 | 真实宿主组装、角色锁定、选择一致性、冲突拦截、原生技能调用、附件和 SSH 路由 |
 
-## 源码安装复验
+切换到不带额外依赖的专家时，逐项对比工具名及模型接口工具定义。下表是本次环境的实测数量。SSH 行包含仍然可用的宿主工具。
 
-使用 [仓库安装命令](../../README.md) 从插件目录安装后，确认 Web profile 中的插件版本为 1.3.0-alpha.1，启动 DSH Web。另用临时服务和已安装插件验证管理及读取密钥、草稿不可见、示例发布以及读取 Skill 后缓存对象数由 4 变为 5。
+| 环境 | 原生执行能力 | 专家执行能力 | 模型直接可见工具数 |
+| --- | ---: | ---: | ---: |
+| Native 本地 | 35 | 35 | 35 |
+| Native SSH | 46 | 46 | 46 |
+| PTC 本地 | 33 | 33 | 1 |
+| PTC SSH | 44 | 44 | 1 |
 
-## 自动化回归
+- 原生编码角色和 Studio 专家互斥，宿主标识、计划模式、审批提示、项目指令保留。字面量双花括号未二次插值。角色冲突、完整覆盖和重复指令均在模型请求前被拒绝。
+- 同一个工作区会话独立，验证首轮前恢复、首轮后锁定、新会话沿用只读策略和当前目录。实际执行本地 read 和 SSH 的 rw_read_file、working_directory、rw_exec pwd。PTC 经 run_code 执行读取。
+- 在标准和 PTC 下分别测试原生角色及专家挂载相同 Skill 和 Context。核对原生目录、正文按需读取、显式斜杠调用、同名拒绝、取消后的替换目录和未挂载会话不可见。用仓库示例 ZIP 读取清单，验证越界和入口绕过均被拒绝。
+- rc.5 有时会在项目指令刷新后追加新的系统快照。角色计数针对当前有效系统提示，历史事件保留。
 
-在仓库根目录安装测试所需的宿主依赖。管理服务单独运行不需要安装 npm 依赖。
+## 浏览器实测
 
-```sh
-npm install --no-save --ignore-scripts @deepseek-ai/dsh@0.2.2-rc.5
-node --test services/project-config-mcp/test/projects.test.js plugins/software-workflow/test/studio.test.js
+使用 file: 把源码安装到隔离 Web profile。Chromium 中进入临时 SSH 映射工作区，关闭项目默认项，选择自建接口评审专家、一个 Context、一个普通技能和一个 ZIP 技能。在「轨迹 → 初始系统提示词」中核对专家原文，打开绿色「上下文」核对项目资料及技能目录。再次打开 Studio 核对专家名称、原生技能名和发送前检查。
+
+独立于上表的集成请求，本次浏览器会话的三次主请求分别包含以下内容。
+
+| 模型步骤 | 可见内容 |
+| --- | --- |
+| 首次请求 | 宿主标识、专家原文、Remote 说明、项目资料、两条 Studio 技能摘要。未含技能正文或附件 |
+| 原生 skill 返回后 | 增加 SKILL.md 正文，未含附件正文 |
+| studio_read_resource 返回后 | 增加指定清单附件的正文 |
+
+仅验证上述工具和路径。未验证 Windows Desktop、真实模型自动选技、外部 SSH 服务器或操作系统图形审批弹窗。没有访问生产工作区。
+
+## 复测
+
+使用临时检出目录，避免覆盖已有的 node_modules。以下命令均从仓库根目录执行。完整集成需要 Linux 非 root 账户、Bash、OpenSSH 客户端、/usr/sbin/sshd、timeout 和本机回环公钥登录。运行脚本会自动清理临时目录。
+
+```bash
+npm install --no-save --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.2.2-rc.5 @deepseek-ai/dsh-web-app@0.2.2-rc.5 yaml@2.9.1 react@18.3.1 iconv-lite@0.7.3 tar-stream@3.3.0 asn1 bcrypt-pbkdf ./plugins/dsh-remote/vendor/ssh2
+node --test plugins/software-workflow/test/*.test.js services/project-config-mcp/test/*.test.js plugins/dsh-remote/test/*.test.js
+bash plugins/software-workflow/test/rc5/run.sh
 ```
 
-共 11 项通过。覆盖凭据、版本冲突、旧版本读取、按项目隔离、依赖复制、迁移重入、无效 ZIP、并行会话与离线缓存、调试记录、工作流审批与恢复、失败重试和取消、DSH 原生提示词与工具可见性、对象校验及缓存回收。
+浏览器操作另行执行，不包含在 Bash 集成脚本中。后台单独运行无需安装上述测试依赖。

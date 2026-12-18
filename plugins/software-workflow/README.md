@@ -1,34 +1,56 @@
-# DSH Studio 插件 1.3.0-alpha.1
+# DSH Studio 插件 1.3.0-alpha.4
 
-目标版本为 DSH 0.2.2-rc.5，保留原安装标识 `@wk4lt/dsh-software-workflow`。需要 Node.js 22.13 以上，建议 Node.js 24。安装和旧版迁移见[仓库首页](../../README.md)。插件需配套使用 [DSH Studio 1.3.0-alpha.1 服务](../../services/project-config-mcp/README.md)。
+适配 DSH **0.2.2-rc.5**，保留安装标识 `@wk4lt/dsh-software-workflow`。建议使用 Node.js 24，配套 [Studio 后台 1.3.0-alpha.1](../../services/project-config-mcp/README.md)。不需要迁移已有的 HTTP v2 项目或更新 Remote。
 
-在仓库根目录执行以下命令安装到 DSH Web。
+**升级范围**　本版提供 Agent、Skill、Context。Workflow 仍可在后台编辑，但本版不会启动、审批、重试或恢复旧流程。请先结束旧任务。需要继续旧流程时，请使用 [alpha.1](https://github.com/wk4lt/DSH-Plugins/tree/72e882e7a2d09034ed360195af328771b9e66b07/plugins/software-workflow) 和原配置。历史消息、旧运行文件和已发布资产不会被删除。
+
+## 安装
+
+完全退出 DSH，从仓库根目录安装。已安装旧版时先移除对应 profile 中的旧副本，首次安装跳过 remove。Windows Desktop 请用桌面端配套的命令，尚未在 Windows 实机测试。
+
+```powershell
+dsh plugin --profile desktop remove @wk4lt/dsh-software-workflow
+dsh plugin --profile desktop add 'file:./plugins/software-workflow'
+```
+
+Linux Web 用以下命令。
 
 ```sh
+dsh plugin --profile web remove @wk4lt/dsh-software-workflow
 dsh plugin --profile web add file:./plugins/software-workflow
 dsh web
 ```
 
-## 连接和选择
+在「设置 → DSH Studio」启用连接，填写服务根地址和读取密钥，测试并保存。地址不加 /mcp。只连接可信服务。安装时包管理器还需能解析 YAML 依赖。
 
-在设置中打开 DSH Studio，启用并填写服务根地址及读取密钥。测试只读项目清单，保存后重新打开会话面板。旧配置只迁移连接信息，默认关闭。切换服务地址时请重新填写密钥。请使用可信服务，插件会将所选 Agent 和流程指令交给 DSH。
+## 选择与验收
 
-在会话选择项目即可使用默认 Context。可以单选 Agent、单选 Skill、多选 Context 和 Skill，或者单独运行 Workflow。选择即时生效，点击「完成」关闭面板。清空选择保留项目默认资料，选择「不使用项目」解除绑定。可以选择记住当前工作区的项目，其他会话的资产选择和版本保持独立。切换项目不会清空 DSH 历史消息，敏感项目建议新开对话。
+| 选择 | DSH 中的效果 | 轨迹核对 |
+| --- | --- | --- |
+| 不选择项目 | 保留宿主预设与工具 | 原有系统提示词 |
+| Context | 按项目版本和资产 ID 去重，全文随运行时上下文进入请求 | 绿色「上下文」中搜索「项目参考资料（数据）」 |
+| Skill | 与本机技能共用原生目录和加载入口，原生角色不变 | 在「上下文」的 `<available_skills>` 中查找面板给出的名称 |
+| Agent | 从当前 standard 或 ptc 派生会话预设，专家正文进入原生 persona 前缀 | 「轨迹 → 初始系统提示词 → 系统提示词」中查看宿主标识之后的专家原文 |
 
-## 调试上下文
+- 使用新会话选项目。可以多选 Skill 和 Context。项目默认资料可以关闭，专家必需项随专家挂载。清空选择会关闭可选默认资料。记住工作区只沿用项目，版本和选择按会话保存。
+- 首轮前换专家或撤销可恢复原预设。首轮后遵守 DSH 的角色锁定。通过「同工作区新建会话」沿用模型及项目版本，再选专家，不复制对话历史。已有原生会话可以增减可选资料和技能。
+- 只从当前环境的 standard / ptc 配置派生 Studio · Native / Studio · PTC，保留平台条件、禁用项、审批、执行器和 Remote 路由。不要手动将派生预设设为默认。修改宿主预设后重启 DSH。工具不一致时回滚选择。检测到具名角色冲突、完整提示词覆盖或重复角色正文时拦截请求。无法从任意自然语言中识别所有角色冲突。
+- 专家原文不会额外加标题，专家名称和生效预设在 Studio 面板查看。发送后重新打开面板，可查看最近的发送前核对时间。核对范围为当前选择及主请求最后一个系统消息，重启或更换选择后记录重置。核对通过不代表网络送达或模型遵循。
+- 开发者模式的「注入预览」显示当前选择，「最近回调」显示插件贡献和读取记录。它们均不记录其他插件的完整提示词。关闭开发者模式清除本次调试记录。取消选择不会擦除历史消息。
 
-可以先在后台的空项目中导入 [gateway-demo.json](../../examples/gateway-demo.json) 并发布，再选择「C++ 开发专家」。[查看开发者模式截图](../../docs/studio/context.png) 和[联调记录](../../docs/studio/TESTING.md)。
+## 原生技能
 
-1. 在会话中打开项目菜单，勾选「开发者模式 · 查看上下文拼接」。
-2. 「注入预览」显示当前选择。展开来源可以核查项目默认、手选及专家依赖。Context 按默认、关联、手选顺序依 ID 去重。系统指令按专家、步骤要求、技能摘要顺序拼接。项目简介、未选择的正文和 ZIP 均不注入。
-3. 关闭面板，发送消息。再次打开会话顶部项目菜单，切换「最近实际注入」。在流程中可查看最近几步实际的子会话输入和工具读取的正文。当选项改变时，预览立即变化，实际记录仍保留上一轮。
-4. 面板记录插件通过 DSH 的 section、context 回调交付的内容，以及流程的 user 输入和本插件 Skill 工具读取的文本。宿主可进一步处理这些内容。面板不抓取完整模型请求、其他插件指令或历史对话。流程待执行时展示计划，逐步取材。调试记录只保留在进程内，关闭开发者模式即清除。所选内容可能包含内部资料，请留意截图范围。
-5. 审批时可以编辑交付文字。后续步骤只收到勾选的任务或产物。输出名作为标签，流程未自动写出同名文件。取消流程不会撤销已经执行的操作。失败后可检查修改再重试。
+技能名来自资产 ID，例如 `criteria` 对应 `studio-criteria`。特殊字符、大小写或过长的 ID 会规范化并加短摘要，面板显示精确名称。同名冲突会拒绝切换。不同会话即使使用相同目录也不会共享勾选状态。不会向用户全局技能目录写文件。
 
-## 缓存
+1. 选中技能后，DSH 在下次组装请求时按当前会话更新目录。可让模型使用技能，或在用户消息中输入 `/studio-criteria` 显式调用。仅在挂载该名称且允许用户调用时生效。
+2. Native 模式通过 `skill` 读取正文。PTC 模式通过 `run_code` 调用 `tools.skill`。已移除旧的 `studio_read_skill`。当前后台的清单仅含摘要，首次读取 SKILL.md 时才解析 YAML 调用限制，因此受限技能仍可能先出现在目录中，加载时由 DSH 检查调用权限。
+3. 只有带额外文件的技能包会提供 `studio_read_resource`。按原生返回的资源说明传入技能名和包内精确路径。仅可分段读取已选包内的 UTF-8 附件，不能借此读取入口、执行脚本或访问本机任意文件。取消最后一个带附件的技能后收起此工具。
 
-按服务地址和密钥摘要分区，在操作系统缓存目录的 DSH Studio 文件夹中使用 SQLite。可用 DSH_STUDIO_CACHE 指定目录，DSH_STUDIO_CACHE_MB 设置软上限，默认 1024 MiB。启动和更换选择时清理超过 30 天或超额的未绑定对象。被会话引用的对象受到保护，可能超过上限。开发者模式可清理所有连接未占用的对象。旧版 studio.db 保持原样。
+## 维护和缓存
 
-打开项目菜单查询项目清单。选择项目时获取清单版本、目录和默认资料。消息发送复用会话版本。Workflow 选中时下载定义，各步启动时加载专家和依赖。studio_read_skill 首次调用才取指定文件，只返回 UTF-8 文本，单页最多 16000 个 UTF-16 代码单元。未下载的内容离线不可用。不同连接不会共享缓存，修改密钥后需重新选择。
+- [index.js](index.js) 管理会话接口、选择提交和新会话继承。[context.js](context.js) 解析依赖，在线加载和离线恢复共用逻辑。
+- [presets.js](presets.js) 管理预设派生、锁定与回滚。[prompts.js](prompts.js) 将专家正文绑定到原生 `deployment:persona-prefix`，保留宿主标识、运行时上下文和其他系统段。正文里的双花括号按字面保留。
+- [native-skills.js](native-skills.js) 使用 rc.5 的 `ctx.skills.registerProvider`。只有调用方传入当前会话的 scope 才可列出或加载技能。未验证其他 DSH 版本。
+- [cache.js](cache.js) 使用本机 SQLite，按服务地址与密钥摘要分区。可通过 `DSH_STUDIO_CACHE` 指定目录，`DSH_STUDIO_CACHE_MB` 默认 1024 MiB。被会话引用的对象受保护。离线只能读取已缓存的内容。设置文件位于 DSH_HOME 下的 software-workflow 目录，包含凭据，请勿共享。
 
-设置和可恢复流程保存在 DSH_HOME 下的 software-workflow 文件夹。插件设置含读取密钥，运行记录含任务和结果，请勿上传或提交这些文件。
+[自动化测试与验收范围](../../docs/studio/TESTING.md)

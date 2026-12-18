@@ -150,9 +150,7 @@ window.__ModuleLoader__.load({
       )
     function Inspector({ debug, act, busy }) {
       const [actual, choose] = useState(false)
-      const [index, pick] = useState(0)
-      const records = [debug.actual, ...(debug.history || [])]
-      const d = actual ? records[index] || debug.actual : debug.preview
+      const d = actual ? debug.actual : debug.preview
       const c = debug.cache
       return h(
         'section',
@@ -161,15 +159,7 @@ window.__ModuleLoader__.load({
           'div',
           { style: row },
           button('注入预览', () => choose(false), false, !actual),
-          button(
-            '最近实际注入',
-            () => {
-              pick(0)
-              choose(true)
-            },
-            false,
-            actual,
-          ),
+          button('最近回调', () => choose(true), false, actual),
           button('刷新记录', () => act('view'), busy),
         ),
         h(
@@ -177,43 +167,10 @@ window.__ModuleLoader__.load({
           null,
           '仅展示 Studio 交给 DSH 的内容。宿主提示词、历史对话和其他插件内容不在此列。关闭开发者模式会清除本次记录。',
         ),
-        actual &&
-          records.length > 1 &&
-          h(
-            'div',
-            { style: row },
-            ...records.map((r, i) =>
-              h(
-                'span',
-                { key: i },
-                button((i ? '' : '最近 · ') + (r?.step || '对话'), () => pick(i), false, i === index),
-              ),
-            ),
-          ),
         !d
           ? actual
-            ? '开启后发送一条消息或运行流程，再来查看。'
-            : debug.steps
-              ? h(
-                  'div',
-                  null,
-                  '执行时逐步加载，主对话不注入工作流。',
-                  ...debug.steps.map((s, i) =>
-                    h(
-                      'details',
-                      { key: i },
-                      h('summary', null, i + 1 + ' · ' + s.title + ' / ' + s.agent),
-                      raw(
-                        s.instruction +
-                          '\n输入 ' +
-                          s.inputs.join('、') +
-                          '\n交付 ' +
-                          (s.output || '最终回复'),
-                      ),
-                    ),
-                  ),
-                )
-              : '先选择一个项目。'
+            ? '开启后发送一条消息，再来查看。'
+            : '先选择一个项目。'
           : h(
               'div',
               { style: { ...grid, gap: 7 } },
@@ -223,7 +180,6 @@ window.__ModuleLoader__.load({
                 d.project +
                   ' · v' +
                   d.revision +
-                  (d.step ? ' / ' + d.step : '') +
                   (d.turn ? ' · 第 ' + d.turn + ' 轮 / 第 ' + d.modelStep + ' 次请求' : '') +
                   (d.at ? ' · ' + new Date(d.at).toLocaleTimeString() : ''),
               ),
@@ -235,14 +191,17 @@ window.__ModuleLoader__.load({
                 h(
                   'details',
                   { key: b.id },
-                  h('summary', null, b.type + ' / ' + b.name + ' · ' + b.source),
+                  h(
+                    'summary',
+                    null,
+                    (b.type === 'Skill' ? 'Skill · 原生目录' : b.type) + ' / ' + b.name + ' · ' + b.source,
+                  ),
                   raw(b.text),
                 ),
               ),
               ...[
-                ['系统指令 · section', d.section],
+                ['原生角色 · persona', d.section],
                 ['参考资料 · context', d.knowledge],
-                ['子会话输入 · user', d.input],
               ]
                 .filter((x) => x[1])
                 .map(([name, t]) =>
@@ -252,7 +211,7 @@ window.__ModuleLoader__.load({
                 h(
                   'details',
                   { key: 'read' + i },
-                  h('summary', null, 'Skill 工具返回正文 · ' + r.path + ' / 偏移 ' + r.offset),
+                  h('summary', null, 'Skill 加载记录 · ' + r.path + ' / 偏移 ' + r.offset),
                   raw(r.text),
                 ),
               ),
@@ -286,19 +245,13 @@ window.__ModuleLoader__.load({
         ),
       )
     }
-    function Studio({ sessionId, compact }) {
+    function Studio({ sessionId, compact, host }) {
       const [view, set] = useState(null),
         [open, toggle] = useState(false),
         [busy, lock] = useState(false),
         [error, fail] = useState('')
-      const [task, type] = useState(''),
-        [review, edit] = useState(null),
-        [q, search] = useState('')
-      const run = view?.run,
-        running = run?.status === 'running',
-        waiting = run?.status === 'waiting',
-        failed = run?.status === 'failed'
-      const pending = running || failed || waiting
+      const [q, search] = useState('')
+      const preset = view?.preset
       const modal = useRef(null),
         requestId = useRef(0)
       const [remember, rememberSet] = useState(false)
@@ -312,17 +265,14 @@ window.__ModuleLoader__.load({
             action,
             sessionId,
             version: view?.version,
-            runId: run?.id,
-            index: run?.index,
+            selection: view?.selection,
             ...extra,
           })
           if (seq !== requestId.current) return
           set(v)
           if (action === 'list' || action === 'project' || action === 'remember') rememberSet(v.remember)
           if (v.warning) fail(v.warning)
-          if (action !== 'view') edit(null)
           if (action === 'project') {
-            type('')
             search('')
           }
         } catch (e) {
@@ -334,51 +284,59 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         act('view')
       }, [sessionId])
-      useEffect(() => {
-        if (running && !busy && open) {
-          const timer = setTimeout(() => act('view'), 1200)
-          return () => clearTimeout(timer)
-        }
-      }, [running, busy, open])
       if (!sessionId) return null
       const assets = view?.assets || [],
         ids = view?.ids || [],
-        selected = assets.filter((a) => ids.includes(a.id))
+        excluded = view?.excluded || []
+      const selected = assets.filter((a) => ids.includes(a.id) || view.linked?.includes(a.id))
+      const agent = selected.find((a) => a.type === 'Agent')
       function choose(a) {
-        const next = ids.includes(a.id)
-          ? ids.filter((i) => i !== a.id)
-          : a.type === 'Workflow'
-            ? [a.id]
-            : [
-                ...selected
-                  .filter((x) => x.type !== 'Workflow' && (a.type !== 'Agent' || x.type !== 'Agent'))
-                  .map((x) => x.id),
-                a.id,
-              ]
+        if (a.auto) {
+          const off = excluded.includes(a.id)
+          return act('select', {
+            ids: ids.filter((id) => id !== a.id),
+            excluded: off ? excluded.filter((id) => id !== a.id) : [...excluded, a.id],
+          })
+        }
+        const next = ids.filter((id) => id !== a.id && (a.type !== 'Agent' || id !== agent?.id))
+        if (!ids.includes(a.id)) next.push(a.id)
         act('select', { ids: next })
       }
-      const area = (value, change, placeholder) =>
-        h('textarea', {
-          value,
-          onChange: (e) => change(e.target.value),
-          placeholder,
-          style: {
-            width: '100%',
-            minHeight: 96,
-            padding: 10,
-            background: 'transparent',
-            color: 'inherit',
-            border: '1px solid #8887',
-            borderRadius: 8,
-          },
-        })
+      async function fresh() {
+        lock(true)
+        try {
+          const sessions = host.get('sessions'),
+            ui = host.get('uiWorkspace')
+          if (!sessions || !ui) throw Error('当前客户端无法创建会话，请使用 DSH 的新建会话按钮。')
+          const workspace = host
+            .get('workspaces')
+            ?.list.getSnapshot()
+            .items.find((x) => x.sessionIds.includes(sessionId))
+          const id = await sessions.create({
+            ...(workspace ? { workspaceId: workspace.workspaceId } : { cwd: preset.initial }),
+            agentPreset: preset.origin,
+          })
+          if (id === sessionId) throw Error('旧会话仍在使用，请从工作区新建会话。')
+          if (preset.model) {
+            const result = await host.get('remote').session.selectModel({ sessionId: id, ...preset.model })
+            if (!result.ok) throw Error('已创建空会话，但未能沿用模型。请在新会话中选择模型。')
+          }
+          if (view.project)
+            await request({ action: 'inherit', sessionId: id, source: sessionId, version: view.version })
+          modal.current.close()
+          ui.openSession(id)
+        } catch (e) {
+          fail(e.message)
+        } finally {
+          lock(false)
+        }
+      }
       const title = view?.name
         ? view.name +
           ' · v' +
           view.revision +
           (selected.length && !compact ? ' / ' + selected.map((a) => a.name).join('、') : '')
         : 'DSH Studio'
-      const output = run?.results?.[run.index]?.text || ''
       const project = view?.project || '',
         projects = view?.projects || []
       const bind = (id) => act('project', { project: id, remember })
@@ -433,7 +391,7 @@ window.__ModuleLoader__.load({
                   },
                 },
                 h('b', { style: { fontSize: 17 } }, 'DSH Studio'),
-                button('完成', () => modal.current.close()),
+                button('完成', () => modal.current.close(), busy),
               ),
               error && h('div', { role: 'alert', style: { color: '#cb5641' } }, error),
               view?.disabled
@@ -446,7 +404,7 @@ window.__ModuleLoader__.load({
                       {
                         style: field,
                         value: project,
-                        disabled: busy || pending,
+                        disabled: busy || (preset?.locked && !!agent),
                         'aria-label': '选择项目',
                         onChange: (e) => bind(e.target.value),
                       },
@@ -462,6 +420,71 @@ window.__ModuleLoader__.load({
                         ),
                       ),
                     ),
+                    preset &&
+                      h(
+                        'div',
+                        {
+                          style: {
+                            ...grid,
+                            gap: 4,
+                            padding: '10px 13px',
+                            background: '#67869912',
+                            borderRadius: 9,
+                          },
+                        },
+                        h(
+                          'div',
+                          { style: { ...row, justifyContent: 'space-between' } },
+                          h('strong', null, preset.consistent ? preset.role || 'DSH 原生角色' : '预设未匹配'),
+                          h('small', null, '生效预设 · ' + (preset.effective || '未挂载')),
+                        ),
+                        preset.consistent &&
+                          preset.role &&
+                          h(
+                            'small',
+                            { style: { color: view.promptCheck?.matched === false ? '#bd512e' : undefined } },
+                            view.promptCheck
+                              ? new Date(view.promptCheck.at).toLocaleTimeString() +
+                                  (view.promptCheck.matched
+                                    ? ' · 发送前核对通过，当前系统提示词含一份完整的专家正文。'
+                                    : ' · 发送前核对失败，Studio 指令缺失或重复，已拦截。')
+                              : '当前选择暂无发送前核对记录。发送后重新打开面板查看。',
+                          ),
+                        preset.consistent &&
+                          preset.role &&
+                          h(
+                            'small',
+                            null,
+                            '查看首轮正文请打开「轨迹 → 初始系统提示词 → 系统提示词」，宿主标识下是专家正文。',
+                          ),
+                        !!view.skillNames?.length &&
+                          h('small', null, '原生技能目录 · ' + view.skillNames.join('、')),
+                        h('small', null, '当前目录 · ' + (preset.cwd || '未知')),
+                        !preset.consistent &&
+                          h(
+                            'small',
+                            { style: { color: '#bd512e' } },
+                            '目标预设 ' + (preset.target || '未知') + '。请在首轮前重新选择，或新建会话。',
+                          ),
+                        !preset.available &&
+                          h('small', null, '当前环境不支持替换专家。可使用 standard 或 ptc 预设。'),
+                        preset.locked &&
+                          h(
+                            'div',
+                            { style: { ...row, justifyContent: 'space-between' } },
+                            h('small', null, '本会话角色已锁定，可继续调整资料和技能。'),
+                            button('同工作区新建会话', fresh, busy),
+                          ),
+                        preset.locked &&
+                          h('small', null, '沿用模型与项目版本，不复制历史。请在新会话中选择专家。'),
+                        view.tools &&
+                          h(
+                            'details',
+                            null,
+                            h('summary', null, '当前可用工具 · ' + view.tools.length + ' 项（执行能力）'),
+                            h('small', null, view.tools.join(' · ')),
+                          ),
+                      ),
                     view?.offline && h('small', null, '服务离线，使用本地缓存。未下载的材料需要恢复连接。'),
                     view?.canRemember &&
                       h(
@@ -470,7 +493,7 @@ window.__ModuleLoader__.load({
                         h('input', {
                           type: 'checkbox',
                           checked: remember,
-                          disabled: pending || busy,
+                          disabled: busy,
                           onChange: (e) => {
                             rememberSet(e.target.checked)
                             if (project) act('remember', { remember: e.target.checked })
@@ -496,11 +519,19 @@ window.__ModuleLoader__.load({
                             { style: row },
                             h('b', null, view.name + ' · v' + view.revision),
                             latest > view.revision &&
-                              button('切到 v' + latest + ' 并清空选择', () => bind(project), busy || pending),
+                              button(
+                                '切到 v' + latest + ' 并清空选择',
+                                () => bind(project),
+                                busy || (preset?.locked && !!agent),
+                              ),
                             button(
-                              '清空选择',
-                              () => act('select', { ids: [] }),
-                              busy || pending || !ids.length,
+                              preset?.locked && agent ? '清空可选项' : '清空选择',
+                              () =>
+                                act('select', {
+                                  ids: preset?.locked && agent ? [agent.id] : [],
+                                  excluded: assets.filter((a) => a.auto).map((a) => a.id),
+                                }),
+                              busy || !selected.length,
                             ),
                           ),
                           h('input', {
@@ -510,7 +541,7 @@ window.__ModuleLoader__.load({
                             placeholder: '搜索名称或目录',
                             onChange: (e) => search(e.target.value),
                           }),
-                          ...['Workflow', 'Agent', 'Context', 'Skill'].map((t) => {
+                          ...['Agent', 'Context', 'Skill'].map((t) => {
                             const items = assets.filter(
                               (a) =>
                                 a.type === t && (a.name + a.folder).toLowerCase().includes(q.toLowerCase()),
@@ -519,7 +550,11 @@ window.__ModuleLoader__.load({
                               ? h(
                                   'div',
                                   { key: t, style: row },
-                                  h('b', { style: { minWidth: 70 } }, t),
+                                  h(
+                                    'b',
+                                    { style: { minWidth: 70 } },
+                                    t + (t === 'Agent' ? ' · 单选' : ' · 多选'),
+                                  ),
                                   ...items.map((a) =>
                                     h(
                                       'span',
@@ -529,16 +564,17 @@ window.__ModuleLoader__.load({
                                           ? a.folder + ' / '
                                           : '') +
                                           a.name +
-                                          (a.auto
-                                            ? ' · 默认'
-                                            : view.linked.includes(a.id) && !ids.includes(a.id)
-                                              ? ' · 关联'
+                                          (view.required.includes(a.id)
+                                            ? ' · 专家必需'
+                                            : a.auto
+                                              ? excluded.includes(a.id)
+                                                ? ' · 默认已关'
+                                                : ' · 项目默认'
                                               : ''),
                                         () => choose(a),
                                         busy ||
-                                          pending ||
-                                          a.auto ||
-                                          (view.linked.includes(a.id) && !ids.includes(a.id)),
+                                          view.required.includes(a.id) ||
+                                          (a.type === 'Agent' && (preset.locked || !preset.available)),
                                         ids.includes(a.id) || view.linked.includes(a.id),
                                       ),
                                     ),
@@ -546,59 +582,11 @@ window.__ModuleLoader__.load({
                                 )
                               : null
                           }),
-                          view?.count
-                            ? h(
-                                'div',
-                                { style: { display: 'grid', gap: 8 } },
-                                h('b', null, '独立流程 · ' + view.count + ' 步'),
-                                !pending && area(task, type, '在这里输入流程任务'),
-                                !pending &&
-                                  button(
-                                    '运行流程',
-                                    () => act('start', { task }),
-                                    busy || !task.trim(),
-                                    true,
-                                  ),
-                                run &&
-                                  h(
-                                    'div',
-                                    null,
-                                    run.task,
-                                    ' · ',
-                                    {
-                                      running: '执行中',
-                                      waiting: '待确认',
-                                      failed: '失败',
-                                      completed: '已完成',
-                                      cancelled: '已取消',
-                                    }[run.status],
-                                    pending ? ' · ' + view.step : '',
-                                    run.error ? ' · ' + run.error : '',
-                                  ),
-                                ...(run?.results || []).map((r, i) =>
-                                  h(
-                                    'details',
-                                    { key: i },
-                                    h('summary', null, r.title + ' · ' + (r.output || '执行结果')),
-                                    h('pre', { style: { whiteSpace: 'pre-wrap' } }, r.text),
-                                  ),
-                                ),
-                                waiting && area(review ?? output, edit, '确认交付的内容'),
-                                waiting &&
-                                  button(
-                                    '确认交付',
-                                    () => act('approve', { text: review ?? output }),
-                                    busy,
-                                    true,
-                                  ),
-                                failed && button('检查修改后重试本步', () => act('retry'), busy),
-                                pending && button('取消流程', () => act('cancel'), busy),
-                              )
-                            : h(
-                                'small',
-                                null,
-                                '选中即生效，使用原生输入框发送任务。Skill 正文按工具调用读取。',
-                              ),
+                          h(
+                            'small',
+                            null,
+                            '选中即生效。专家依赖随专家挂载，Skill 正文按需读取。取消选择不会抹去历史消息。',
+                          ),
                           h(
                             'label',
                             null,
@@ -618,7 +606,7 @@ window.__ModuleLoader__.load({
       )
     }
     return {
-      inject: ['slots'],
+      inject: ['slots', 'sessions', 'remote', 'remote.session'],
       apply(ctx) {
         ctx.slots.inject('settings.section', () =>
           ctx.slots.register(
@@ -630,6 +618,7 @@ window.__ModuleLoader__.load({
           ctx.slots.inject(name, () =>
             ctx.slots.register({ name, id: 'wk4lt-software-workflow', order: 1000 }, (props) =>
               h(Studio, {
+                host: ctx,
                 key: props.sessionId,
                 sessionId: props.sessionId,
                 compact: name.includes('header'),

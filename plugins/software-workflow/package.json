@@ -1,9 +1,9 @@
 {
   "name": "@wk4lt/dsh-software-workflow",
-  "version": "1.3.0-alpha.1",
+  "version": "1.3.0-alpha.4",
   "private": true,
   "type": "module",
-  "description": "DSH Studio \u00b7 cached development assets, session-bound context and isolated workflow steps",
+  "description": "DSH Studio · 会话专家、原生技能与项目资料",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -17,9 +17,11 @@
     "locale/*.json",
     "icon.svg",
     "cache.js",
-    "workflow.js",
     "context.js",
-    "settings.js"
+    "settings.js",
+    "presets.js",
+    "native-skills.js",
+    "prompts.js"
   ],
   "dsh": {
     "engines": {
@@ -40,13 +42,16 @@
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.1.0",
     "@deepseek-ai/dsh-agent-preset": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-llm": "0.2.2-rc.5"
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.5"
   },
   "scripts": {
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "test:rc5": "bash test/rc5/run.sh"
   },
   "engines": {
     "node": ">=22.13"
+  },
+  "dependencies": {
+    "yaml": "2.9.1"
   }
 }
