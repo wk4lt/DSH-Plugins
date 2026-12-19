@@ -20,6 +20,7 @@ const path = require('node:path')
 const { ensurePrivateSshConfig, sshConnectionArgs } = require('./private-ssh-config.cjs')
 
 /** Name of the marker the host half writes into every local mirror root. */
+const { checkoutAt } = require('./directory-mappings.cjs')
 const META_FILE = '.dsh-remote-meta.json'
 /** How far up from the working directory a marker may be found. */
 const MAX_WALK_UP = 12
@@ -222,12 +223,22 @@ function resolveTarget(input = {}) {
   let mirror
   if (root) {
     const relative = path.relative(root, cwd)
-    if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return { found: false }
-    const [hostDir, workspaceDir] = relative.split(path.sep)
-    if (workspaceDir) {
-      const dir = path.join(root, hostDir, workspaceDir)
-      const meta = (input.readJsonFile || readJson)(path.join(dir, META_FILE))
-      if (meta?.host) mirror = { dir, meta }
+    if (!relative) return { found: false }
+    if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+      try {
+        const meta = checkoutAt(root, cwd, input.createdAt, true)
+        if (!meta) return { found: false }
+        mirror = { dir: meta.mapping.localPath, meta }
+      } catch {
+        return { found: true, error: 'The remote workspace binding is missing or invalid.' }
+      }
+    } else {
+      const [hostDir, workspaceDir] = relative.split(path.sep)
+      if (workspaceDir) {
+        const dir = path.join(root, hostDir, workspaceDir)
+        const meta = (input.readJsonFile || readJson)(path.join(dir, META_FILE))
+        if (meta?.host) mirror = { dir, meta }
+      }
     }
   } else {
     mirror = findMirror(cwd, input)
@@ -317,7 +328,13 @@ async function main(argv = process.argv.slice(2), deps = {}) {
     return undefined
   }
   const options = parseArgs(argv)
-  const resolved = resolveTarget({ cwd: deps.cwd || process.cwd(), machines: options.machines })
+  const cwd = deps.cwd || process.cwd()
+  let header
+  if (options.machines && env.DSH_SESSION_ID) {
+    const { lookupSessionHeader } = await import('./binding.js')
+    header = lookupSessionHeader(env.DSH_SESSION_ID, { dshHome: path.dirname(path.dirname(options.machines)) })
+  }
+  const resolved = resolveTarget({ cwd: header?.cwd || cwd, createdAt: header?.createdAt, machines: options.machines })
   if (resolved.error) {
     write('[dsh-remote] ' + resolved.error + '\n')
     return exit(1)

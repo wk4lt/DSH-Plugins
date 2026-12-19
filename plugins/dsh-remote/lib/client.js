@@ -97,6 +97,8 @@ window.__ModuleLoader__.load({
         'mapping.remove': '解除绑定',
         'mapping.local': '本地目录',
         'mapping.remote': '远端目录',
+        'mapping.hostOutdated': '远程插件未返回映射目录，请更新插件并重启 DSH。',
+        'mapping.saved': '使用已保存的目录映射',
         'mapping.check': '映射到已有本地目录',
         'mapping.typeLocal': '请输入已有本地目录的绝对路径。',
         'mapping.noServers': '点击「添加新机器」添加服务器，也可以编辑并保存 SSH 配置中的主机。',
@@ -390,6 +392,8 @@ window.__ModuleLoader__.load({
         'mapping.remove': 'Unbind',
         'mapping.local': 'Local directory',
         'mapping.remote': 'Remote directory',
+        'mapping.hostOutdated': 'Update the Remote plugin and restart DSH to open the mapped directory.',
+        'mapping.saved': 'Use a saved mapping',
         'mapping.check': 'Map to an existing local directory',
         'mapping.typeLocal': 'Enter the absolute path of an existing local directory.',
         'mapping.noServers': 'Click Add machine to add a server, or edit and save a host from your SSH config.',
@@ -1091,12 +1095,18 @@ window.__ModuleLoader__.load({
       }, h('h3', null, title), contents)))
     }
 
+    function pickLocalFolder(initial) {
+      const rows = SESSIONS?.list?.getSnapshot?.()?.byId || {}
+      const active = Object.values(rows).find(row => row.retainedBy?.mainView)
+      return api('POST', '/dsh-remote/local-pick', { initial, sessionId: active?.id })
+    }
+
     function LocalMappingDirectory({ value, onChange, onError, disabled }) {
       const [picking, setPicking] = React.useState(false)
       const pick = async () => {
         setPicking(true)
         try {
-          const result = await api('POST', '/dsh-remote/local-pick')
+          const result = await pickLocalFolder(value)
           if (result.path) onChange(String(result.path))
           else if (!result.cancelled || result.browse) onError(tr('mapping.typeLocal'))
         } catch (error) {
@@ -1556,8 +1566,9 @@ window.__ModuleLoader__.load({
       // commit. The plugin's own pickers (settings, Remote Files) only choose a
       // folder, so they pass false and never grow a stray workspace.
       const { open, busy, onPicked, onCancel, initialMachineId, registerWorkspace } = props
-      const [mapLocal, setMapLocal] = React.useState(false)
-      const [mappedPath, setMappedPath] = React.useState('')
+      const [savedMappings, setSavedMappings] = React.useState([])
+      const [explicitMapping, setMapLocal] = React.useState(null)
+      const [customPath, setMappedPath] = React.useState(null)
       const [setupPhase, setSetupPhase] = React.useState('')
       const mappingBusy = !!setupPhase
       const mappingConfirm = useConfirm(true)
@@ -1566,6 +1577,11 @@ window.__ModuleLoader__.load({
       const { machines, loading: machinesLoading, error: machinesError } = machineList
       const [machineId, setMachineId] = React.useState('')
       const [path, setPath] = React.useState('')
+      const matching = savedMappings.filter(m => m.machineId === machineId
+        && m.remotePath.replace(/[\\/]+$/, '') === path.trim().replace(/[\\/]+$/, ''))
+      const saved = matching.length === 1 ? matching[0] : null
+      const mapLocal = explicitMapping ?? !!saved
+      const mappedPath = customPath ?? saved?.localPath ?? ''
       const [err, setErr] = React.useState('')
       const [loading, setLoading] = React.useState(false)
       const [levels, setLevels] = React.useState(null)
@@ -1679,7 +1695,13 @@ window.__ModuleLoader__.load({
         setPath(''); setLevels(null); setWin(false)
         setErr(''); setLoading(false); setMachineId('')
         setMachineList({ machines: [], loading: true, error: '' })
-        setMapLocal(false); setMappedPath(''); setSetupPhase('')
+        setMapLocal(null); setMappedPath(null); setSetupPhase('')
+        setSavedMappings([])
+        if (registerWorkspace !== false) {
+          api('GET', '/dsh-remote/mappings').then(result => {
+            if (pickerSessionRef.current === session) setSavedMappings(result.mappings || [])
+          }).catch(() => {})
+        }
         setLocalPop(null); setNewDirName(''); setMkdirPrompt(false); setPopOpen(false)
         postedCurrentRef.current = ''
         api('GET', '/dsh-remote/machines').then(registry => {
@@ -1708,14 +1730,28 @@ window.__ModuleLoader__.load({
           .finally(() => setLoading(false))
       }
 
+      const commitLocal = async folder => {
+        const session = pickerSessionRef.current
+        if (!session || session.opening || busy || !folder.trim()) return
+        session.opening = true
+        try {
+          const { local } = await api('POST', '/dsh-remote/mappings', { action: 'open-local', localPath: folder })
+          if (session !== pickerSessionRef.current) return
+          void refreshMirrors()
+          onPicked(local)
+        } catch (error) {
+          if (session === pickerSessionRef.current) setErr(error.message)
+        } finally { session.opening = false }
+      }
+
       const chooseLocal = () => {
         setLoading(true); setErr('')
-        api('POST', '/dsh-remote/local-pick')
+        pickLocalFolder(path.trim())
           .then((r) => {
-            if (r && r.path) { setLoading(false); onPicked(String(r.path)) }
+            if (r && r.path) { setLoading(false); commitLocal(String(r.path)) }
             // browse 后端（DSH Desktop / 无显示的远程宿主）：没有 OS 对话框可开
             // → 打开内置本机目录浏览器。
-            else if (r && r.kind === 'browse') loadLocal('')
+            else if (r && r.kind === 'browse') loadLocal(r.initial || '')
             else if (r && r.cancelled) { setLoading(false); setErr(tr('picker.cancelled')) }
             else { setLoading(false); setErr((r && r.error) || tr('picker.noSysPicker')) }
           })
@@ -1743,7 +1779,7 @@ window.__ModuleLoader__.load({
       const switchTab = (t) => {
         if (mappingBusy) return
         closeBrowser()
-        setTab(t); setErr('')
+        setTab(t); setErr(''); setMapLocal(null); setMappedPath(null)
         // each tab keeps its own path — never leak the other tab's selection
         setPath('')
       }
@@ -1806,6 +1842,7 @@ window.__ModuleLoader__.load({
       const selectMachine = machine => {
         levelsSeqRef.current++
         setMachineId(machine?.id || '')
+        setMapLocal(null); setMappedPath(null)
         setLevels(null); setPath(''); setWin(false); setPopOpen(false); setErr('')
         setLoading(false)
       }
@@ -1819,8 +1856,9 @@ window.__ModuleLoader__.load({
         setErr('')
         closeBrowser()
         try {
+          const selected = matching.find(item => item.localPath === mappedPath)
           const mapping = mapLocal
-            ? await saveDirectoryMapping({ machineId, remotePath: target, localPath: mappedPath }, mappingConfirm.ask, machines)
+            ? selected || await saveDirectoryMapping({ machineId, remotePath: target, localPath: mappedPath }, mappingConfirm.ask, machines)
             : null
           if (pickerSessionRef.current !== session || (mapLocal && !mapping)) return
           setSetupPhase('picker.openingWorkspace')
@@ -1829,9 +1867,13 @@ window.__ModuleLoader__.load({
             ...(mapping ? { mappingId: mapping.id, mappingRevision: mapping.revision } : {}),
           }, AbortSignal.timeout(WORKSPACE_SETUP_TIMEOUT_MS))
           if (pickerSessionRef.current !== session) return
-          if (!res.localMirror) throw new Error(res.error || tr('picker.chooseMachineFirst'))
+          const workspace = res.localMirror
+          if (!workspace) throw new Error(res.error || tr('picker.chooseMachineFirst'))
+          if (mapping && checkoutKey(workspace) !== checkoutKey(mapping.localPath)) {
+            throw new Error(tr('mapping.hostOutdated'))
+          }
           void refreshMirrors()
-          onPicked(res.localMirror, res.path || target)
+          onPicked(workspace, res.path || target)
         } catch (error) {
           if (pickerSessionRef.current === session) setErr(error.name === 'TimeoutError' ? tr('picker.setupTimeout') : error.message)
         } finally {
@@ -1992,14 +2034,14 @@ window.__ModuleLoader__.load({
             }
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
               e.preventDefault()
-              if (tab === 'local' && path.trim()) onPicked(path)
+              if (tab === 'local' && path.trim()) commitLocal(path)
               else if (tab === 'remote' && !popOpen && path.trim()) commitPath(path)
             }
           }
           document.addEventListener('keydown', onKey)
           return () => document.removeEventListener('keydown', onKey)
         } catch { return undefined }
-      }, [open, busy, tab, path, machineId, popOpen, mkdirPrompt, mapLocal, mappedPath, mappingBusy, mappingConfirm.node])
+      }, [open, busy, tab, path, machineId, popOpen, mkdirPrompt, savedMappings, mapLocal, mappedPath, mappingBusy, mappingConfirm.node])
 
       if (!open) return null
       const machinePlaceholder = machinesLoading ? tr('picker.loading')
@@ -2042,8 +2084,8 @@ window.__ModuleLoader__.load({
           ? React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
               React.createElement('div', { style: { fontSize: 12, opacity: 0.8, lineHeight: 1.5 } }, tr('picker.localIntro')),
               React.createElement('div', { style: { display: 'flex', gap: 6 } },
-                React.createElement('input', { className: 'dsh-rw-input', value: path, onChange: (e) => setPath(e.target.value), onKeyDown: (e) => { if (e.key === 'Enter' && path.trim()) { e.preventDefault(); onPicked(path) } }, placeholder: tr('picker.localPlaceholder'), style: inputS }),
-                React.createElement('button', { type: 'button', className: 'dsh-rw-btn dsh-rw-primary', style: primaryBtnS, onClick: () => (path.trim() ? onPicked(path) : undefined), disabled: !path.trim() }, tr('picker.useLocalPath')),
+                React.createElement('input', { className: 'dsh-rw-input', value: path, onChange: (e) => setPath(e.target.value), onKeyDown: (e) => { if (e.key === 'Enter' && path.trim()) { e.preventDefault(); commitLocal(path) } }, placeholder: tr('picker.localPlaceholder'), style: inputS }),
+                React.createElement('button', { type: 'button', className: 'dsh-rw-btn dsh-rw-primary', style: primaryBtnS, onClick: () => (path.trim() ? commitLocal(path) : undefined), disabled: !path.trim() }, tr('picker.useLocalPath')),
               ),
               React.createElement('button', { type: 'button', className: 'dsh-rw-btn', style: { ...buttonS, alignSelf: 'flex-start' }, onClick: chooseLocal, disabled: loading }, loading ? tr('picker.opening') : tr('picker.openSysPicker')),
               err ? React.createElement('div', { style: { color: T.danger, fontSize: 12 } }, err) : null,
@@ -2060,6 +2102,17 @@ window.__ModuleLoader__.load({
                 ...machines.map(machine => h('option', { key: machine.id, value: 'machine:' + machine.id, disabled: !!machine.useSshConfig },
                   `${machine.name || machine.host} (${machineAddress(machine)})` + (machine.useSshConfig ? ' · ' + tr('settings.sshImportRequired') : '')))),
               ),
+              savedMappings.some(item => item.machineId === machineId) ? h('select', {
+                className: 'dsh-rw-input', 'aria-label': tr('mapping.saved'), disabled: mappingBusy, value: '',
+                onChange: e => {
+                  const item = savedMappings.find(m => m.id === e.target.value && m.machineId === machineId)
+                  if (!item) return
+                  closeBrowser(); setErr(''); setPath(item.remotePath)
+                  setMapLocal(true); setMappedPath(item.localPath)
+                },
+              }, h('option', { value: '', disabled: true }, tr('mapping.saved')),
+              ...savedMappings.filter(item => item.machineId === machineId).map(item =>
+                h('option', { key: item.id, value: item.id }, item.localPath + ' ↔ ' + item.remotePath))) : null,
               machinesError ? h('div', { role: 'alert', style: { color: T.danger, fontSize: 12 } }, tr('picker.machineListFailed', { msg: machinesError })) : null,
               React.createElement('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
                 React.createElement('input', {
@@ -2127,53 +2180,36 @@ window.__ModuleLoader__.load({
       return api('GET', withSessionQuery('/dsh-remote/status', sessionId)).catch(() => null)
     }
 
-    // Resolve the remote path this session shows. Issue #13: the ONLY source
-    // of truth is the session's own cwd mapped through /dsh-remote/resolve-
-    // mirror — a cwd outside any mirror dir means "this session is NOT a
-    // remote session", and the sidebar must NOT fall back to the machine
-    // workspace (that made an unrelated saved machine leak into local
-    // sessions).
+    // rc.5 session summaries have a cwd but no creation time. Two sessions
+    // with the same checkout can have different origins, including local.
+    const MIRRORS = { list: [], checkouts: new Set(), loaded: false, error: '' }
+    const sessionMirrors = new Map()
+    const pendingMirrors = new Map()
+    function checkoutKey(cwd) {
+      const raw = String(cwd || '').replace(/[\\/]+$/, '')
+      return /^[a-z]:/i.test(raw) || raw.includes('\\') ? raw.replace(/\\/g, '/').toLowerCase() : raw
+    }
+    function loadSessionMirror(id) {
+      if (sessionMirrors.has(id)) return Promise.resolve(sessionMirrors.get(id))
+      if (pendingMirrors.has(id)) return pendingMirrors.get(id)
+      const request = api('GET', withSessionQuery('/dsh-remote/resolve-mirror', id))
+        .then(result => {
+          const mirror = result.mirror || null
+          sessionMirrors.set(id, mirror)
+          notifyMirrors()
+          return mirror
+        }).catch(() => null).finally(() => pendingMirrors.delete(id))
+      pendingMirrors.set(id, request)
+      return request
+    }
     function resolveSessionRemote(sessionId) {
-      if (!sessionId) return Promise.resolve('')
-      // 1) Prefer the client-side session list cwd (mirror dir under
-      //    $DSH_HOME/remote-workspaces/...) passed as ?local=.
-      let local = ''
-      try {
-        const list = SESSIONS && SESSIONS.list && typeof SESSIONS.list.getSnapshot === 'function'
-          ? SESSIONS.list.getSnapshot()
-          : null
-        const entry = list && list.byId && list.byId[sessionId]
-        if (entry && entry.cwd) local = String(entry.cwd)
-      } catch { /* sessions store shape differs */ }
-      if (local) {
-        return api('GET', '/dsh-remote/resolve-mirror?local=' + encodeURIComponent(local))
-          .then((r) => (r && r.remotePath) || '')
-          .catch(() => '')
-      }
-      // 2) Fall back to host-side session header cwd.
-      return api('GET', '/dsh-remote/resolve-mirror?sessionId=' + encodeURIComponent(sessionId))
-        .then((r) => (r && r.remotePath) || '')
-        .catch(() => '')
+      return loadSessionMirror(sessionId).then(m => m?.remotePath || '')
+    }
+    function sessionMirror(id, cwd) {
+      if (MIRRORS.checkouts.has(checkoutKey(cwd))) return sessionMirrors.get(id)
+      return mirrorForCwd(cwd, MIRRORS.list)
     }
 
-    // ── which sessions are remote (issue #49) ────────────────────────────────
-    //
-    // The sidebar must say, at a glance, whether a Session row is a LOCAL
-    // session or one working on a remote host — and which host. The truth is
-    // already on the client: every Session summary carries its own cwd, and a
-    // cwd that lives inside a `$DSH_HOME/remote-workspaces/<host-user-port>/…`
-    // mirror IS a remote session bound to that mirror's recorded origin (the
-    // same invariant lib/binding.js uses host-side; see issue #13).
-    //
-    // So one GET /dsh-remote/bindings (the whole mirror registry, with each
-    // mirror's recorded host/port/user/path) answers every row, instead of one
-    // request per row. The active machine is deliberately NOT consulted: a saved
-    // machine that happens to be "current" must never label a local session.
-    //
-    // Failure is not fatal and not retried in a loop: no registry means no
-    // badge, which is exactly what a user with zero mirrors sees.
-
-    const MIRRORS = { list: [], loaded: false, error: '' }
     const mirrorWatchers = new Set()
     let mirrorLoad = null
     let mirrorTimer = null
@@ -2188,6 +2224,7 @@ window.__ModuleLoader__.load({
       mirrorLoad = api('GET', '/dsh-remote/bindings')
         .then((r) => {
           MIRRORS.list = (r && Array.isArray(r.mirrors)) ? r.mirrors : []
+          MIRRORS.checkouts = new Set((r?.checkouts || []).map(checkoutKey))
           MIRRORS.error = ''
         })
         .catch((e) => { MIRRORS.error = String((e && e.message) || e) })
@@ -2264,7 +2301,9 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         const fn = () => bumpMirrorVersion((n) => n + 1)
         mirrorWatchers.add(fn)
-        ensureMirrors()
+        ensureMirrors().then(() => {
+          if (sessionId && MIRRORS.checkouts.has(checkoutKey(cwd))) void loadSessionMirror(sessionId)
+        })
         // Mirrors change when a remote workspace is picked in THIS tab; a slow
         // poll covers a pick made in another tab without a per-render request.
         if (!mirrorTimer && typeof setInterval === 'function') {
@@ -2274,8 +2313,8 @@ window.__ModuleLoader__.load({
           mirrorWatchers.delete(fn)
           if (!mirrorWatchers.size && mirrorTimer) { clearInterval(mirrorTimer); mirrorTimer = null }
         }
-      }, [])
-      return mirrorForCwd(cwd, MIRRORS.list)
+      }, [sessionId, cwd, MIRRORS.checkouts.has(checkoutKey(cwd))])
+      return sessionMirror(sessionId, cwd)
     }
 
     // Leading seat of a Session row: the 16px cell before the title. A green dot
@@ -2836,12 +2875,12 @@ window.__ModuleLoader__.load({
           }
         }
         const resolveRoot = () => {
+          if (sessionId) return resolveSessionRemote(sessionId)
           if (scopeCwd) {
             return api('GET', '/dsh-remote/resolve-mirror?local=' + encodeURIComponent(scopeCwd))
               .then((r) => (r && r.remotePath) || '')
               .catch(() => '')
           }
-          if (sessionId) return resolveSessionRemote(sessionId)
           return Promise.resolve('')
         }
         resolveRoot().then((r) => {
@@ -3393,7 +3432,7 @@ window.__ModuleLoader__.load({
      * @returns {string} an absolute remote path, or null when it cannot be mapped.
      */
     function remotePathForCoreAddress(parsed, cwd) {
-      const mirror = mirrorForCwd(cwd, MIRRORS.list)
+      const mirror = sessionMirror(parsed.sessionId, cwd)
       if (!mirror) return null
       const remoteRoot = String(mirror.remotePath || '').replace(/[\\/]+$/, '')
       // The REMOTE host's separator is INDEPENDENT of this machine's, and taking
@@ -3602,7 +3641,7 @@ window.__ModuleLoader__.load({
               // link: an empty registry cannot prove a mirror, and guessing would
               // break the text preview for every local session.
               if (!cwd || !MIRRORS.loaded) return false
-              return !!mirrorForCwd(cwd, MIRRORS.list)
+              return !!sessionMirror(parsed.sessionId, cwd)
             },
             title: (address) => {
               const parsed = parseCoreFileAddress(address)
@@ -3647,7 +3686,7 @@ window.__ModuleLoader__.load({
       slots.inject('settings.section', () =>
         slots.register({ name: 'settings.section', id: 'dsh-remote', order: 40, label: () => tr('settings.title') }, () => React.createElement(RemoteWorkspacePage, null)),
       )
-      for (const slot of ['conversation.hero.workspace.directoryFlow', 'sidebar.workspaces.directoryFlow']) {
+      for (const slot of ['conversation.hero.workspace.directoryFlow', 'sidebar.workspaces.directoryFlow', 'workspace.picker.directoryFlow']) {
         slots.inject(slot, () =>
           slots.register({ name: slot, id: 'dsh-remote', priority: -100 }, DirPicker),
         )

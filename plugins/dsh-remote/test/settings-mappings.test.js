@@ -238,6 +238,7 @@ test('remote picker can cancel or confirm changing the target of a mapped checko
     if (route.endsWith('/bindings')) return bindings
     if (route.endsWith('/ls')) return response({ path: '/', items: [], platform: 'posix' })
     if (route.endsWith('/mappings')) {
+      if (opts.method === 'GET') return response({ mappings: [] })
       const request = JSON.parse(opts.body)
       requests.push(request)
       if (!request.id) return {
@@ -247,7 +248,7 @@ test('remote picker can cancel or confirm changing the target of a mapped checko
     }
     if (route.endsWith('/mirror')) {
       requests.push(JSON.parse(opts.body))
-      return response({ ok: true, path: mappings[0].remotePath, localMirror: 'D:\\dsh\\remote-workspaces\\dev\\api-mapped' })
+      return response({ ok: true, path: mappings[0].remotePath, localMirror: mappings[0].localPath, mirrorDir: mappings[0].localPath })
     }
     throw new Error('unexpected request: ' + url)
   } })
@@ -287,7 +288,7 @@ test('remote picker can cancel or confirm changing the target of a mapped checko
       { ...save, id: previous.id, revision: previous.revision },
       { machineId: 'dev', path: mappings[0].remotePath, mappingId: 'a', mappingRevision: '1', registerWorkspace: true },
     ])
-    assert.deepEqual(picked, [['D:\\dsh\\remote-workspaces\\dev\\api-mapped', mappings[0].remotePath]])
+    assert.deepEqual(picked, [[mappings[0].localPath, mappings[0].remotePath]])
   } finally {
     finishBindings(response({ mirrors: [] }))
     ui.dispose()
@@ -369,5 +370,75 @@ test('remote paths are typed or selected through Browse', async () => {
     assert.equal(input(await render()).value, '/home/fixture user')
   } finally {
     ui.dispose()
+  }
+})
+
+test('all rc.5 workspace pickers return the saved Windows checkout and never the managed directory', async t => {
+  const picked = []
+  let submitted
+  const ui = mountClient({ fetch: async (url, opts) => {
+    if (url.endsWith('/machines')) return response({ machines:[machine], currentId:machine.id })
+    if (url.endsWith('/mappings')) {
+      assert.equal(opts.method,'GET')
+      return response({mappings})
+    }
+    if (url.endsWith('/bindings')) return response({mirrors:[],checkouts:[mappings[0].localPath]})
+    if (url.endsWith('/mirror')) {
+      submitted = JSON.parse(opts.body)
+      return response({path:mappings[0].remotePath,localMirror:mappings[0].localPath})
+    }
+    throw Error(url)
+  }})
+  t.after(()=>ui.dispose())
+  for (const slot of ['sidebar.workspaces.directoryFlow','conversation.hero.workspace.directoryFlow','workspace.picker.directoryFlow']) {
+    ui.resetState()
+    const picker = ui.component(slot)
+    const props = {open:true,onPicked:local=>picked.push(local),onCancel(){}}
+    const render = ()=>ui.settleComponent(picker,props)
+    ui.button(await render(),/^远程$/).el.props.onClick()
+    const tree = await render()
+    if (slot === 'sidebar.workspaces.directoryFlow') {
+      ui.inputs(tree).find(input=>input.placeholder?.includes('远程路径')).onChange({target:{value:mappings[0].remotePath}})
+    } else {
+      ui.elements(tree).find(node=>node.props['aria-label']==='使用已保存的目录映射').props.onChange({target:{value:'a'}})
+    }
+    const chosen = await render()
+    assert.equal(ui.components(chosen).find(el=>el.type.name==='LocalMappingDirectory').props.value,mappings[0].localPath)
+    await ui.button(chosen,/^设为远程工作区$/).el.props.onClick()
+    assert.equal(submitted.mappingId,'a')
+    assert.equal(submitted.mappingRevision,'1')
+  }
+  assert.deepEqual(picked, Array(3).fill(mappings[0].localPath))
+})
+
+test('the browse fallback opens the mapped directory, and the header uses the session binding', async t=>{
+  const local = mappings[0].localPath
+  let listed
+  const ui = mountClient({ fetch: async (url) => {
+    if (url.endsWith('/machines')) return response({machines:[machine]})
+    if (url.endsWith('/mappings')) return response({mappings})
+    if (url.endsWith('/local-pick')) return response({kind:'browse', initial:local})
+    if (url.includes('/local-list?')) {
+      listed = new URL(url,'http://localhost').searchParams.get('path')
+      return response({path:listed, entries:[], crumbs:[]})
+    }
+    if (url.endsWith('/bindings')) return response({mirrors:[],checkouts:[local]})
+    if (url.includes('/resolve-mirror?sessionId=remote')) return response({mirror:{dir:local,host:'test-host',remotePath:'/test'}})
+    if (url.includes('/resolve-mirror?sessionId=local')) return response({mirror:null})
+    throw Error(url)
+  }})
+  t.after(()=>ui.dispose())
+  const picker = ui.component('workspace.picker.directoryFlow')
+  const tree = await ui.settleComponent(picker,{open:true,onPicked:()=>assert.fail(),onCancel(){}})
+  ui.button(tree,/打开系统文件夹选择器/).el.props.onClick()
+  await ui.tick()
+  assert.equal(listed,local)
+  for(const id of ['remote','local']) {
+    ui.resetState()
+    const chip = ui.component('conversation.session.header.utilities')
+    const props = {sessionId:id,useSessions:()=> 'd:/CODE/api'}
+    await ui.settleComponent(chip,props)
+    await ui.tick()
+    assert.equal(ui.text(await ui.settleComponent(chip,props)).includes('test-host'),id==='remote')
   }
 })

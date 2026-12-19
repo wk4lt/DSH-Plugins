@@ -470,6 +470,57 @@ try {
     assert.equal((await op(duplicate, 'view')).promptCheck?.matched, false)
     ok('repeated Studio section blocked and reported before model endpoint')
   }
+  {
+    // Use the real Web picker endpoints against the temporary loopback SSH server.
+    const origin = ctx.webServer.getOrigin()
+    const login = await fetch(ctx.connection.authenticatedUrl(origin), { redirect: 'manual' })
+    assert.equal(login.status, 303)
+    const cookie = login.headers.get('set-cookie').split(';')[0]
+    const request = async (route, body) => {
+      const response = await fetch(origin + '/dsh-remote/' + route, {
+        method: body ? 'POST' : 'GET',
+        headers: { cookie, origin, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      if (!response.ok) throw Error(route + ' ' + response.status + ' ' + (await response.text()).slice(0, 160))
+      return response.json()
+    }
+    const checkout = root + '/mapped checkout'
+    mkdirSync(checkout + '/sub', { recursive: true })
+    const earlier = await create(checkout)
+    const machineId = 'machine'
+    const { mapping } = await request('mappings', { action: 'save', localPath: checkout, remotePath, machineId })
+    const picked = await request('mirror', {
+      machineId, path: remotePath, mappingId: mapping.id, mappingRevision: mapping.revision,
+    })
+    assert.equal(picked.localMirror, checkout)
+    assert.equal((await ctx.workspaceRegistry.resolveByPath(checkout)).path, checkout)
+    assert(!(await admit(earlier)).includes('rw_read_file'))
+    for (const preset of ['standard', 'ptc']) {
+      const mapped = await create(picked.localMirror, preset)
+      if (preset === 'ptc') await chooseAgent(mapped, ['req'], 'dsh-studio-ptc')
+      assert.equal(mapped.session.header.cwd, checkout)
+      assert.equal(ctx.workingDirectory.get(mapped.session), checkout)
+      const status = await request('resolve-mirror?sessionId=' + mapped.id)
+      assert.equal(status.remotePath, remotePath)
+      assert.equal(status.mirror.dir, checkout)
+      assert((await admit(mapped)).includes('rw_read_file'))
+      if (preset === 'standard') {
+        queue.push(['working_directory', { cd: 'sub' }], ['rw_exec', { command: 'pwd' }])
+      }
+      const steps = await send(mapped)
+      assert(has(steps[0], 'Current working directory: "' + checkout + '"'))
+      for (const step of steps) {
+        assert(has(step, 'Remote working directory: "' + remotePath + '"'))
+        assert(has(step, 'Local mirror checkout: "' + checkout + '"'))
+      }
+      if (preset === 'standard') {
+        assert.equal(ctx.workingDirectory.get(mapped.session), checkout + '/sub')
+        assert(JSON.stringify(results(steps.at(-1)).at(-1)).includes(remotePath))
+      }
+    }
+    ok('mapped workspace uses the real checkout and keeps its SSH root across cwd and preset changes')
+  }
   console.log('Passed', passed, 'checks with', requests.length, 'requests')
   await close()
   await ctx.fiber.dispose()

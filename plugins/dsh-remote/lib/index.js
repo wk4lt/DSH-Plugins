@@ -47,7 +47,7 @@ import { createTerminalManager } from './terminal.js'
 import { createTerminalRoutes } from './routes-term.js'
 import { searchRemote } from './search.js'
 import { installTerminalShell } from './remote-shell.js'
-import { resolveMirror, poolKey, lookupSessionCwd, requestSessionHint } from './binding.js'
+import { resolveMirror, poolKey, lookupSessionHeader, requestSessionHint } from './binding.js'
 import { TaskManager } from './tasks.js'
 import { ForwardManager } from './forwards.js'
 import { formatAuditLine, readAuditLines } from './audit.js'
@@ -59,7 +59,7 @@ import { ActivePool, createPool } from './pool.js'
 import { createFsRoutes } from './routes-fs.js'
 import { listDirStructured, removeRemoteTree } from './remote-fs.js'
 import { installWorkspaceToolRouting } from './workspace-tools.js'
-import { readMappings, localDirectory, saveMapping, removeMapping, mappingForLocal } from './directory-mappings.cjs'
+import { readCheckouts, setCheckout, readMappings, localDirectory, saveMapping, removeMapping, mappingForLocal } from './directory-mappings.cjs'
 import { createHash, randomUUID } from 'node:crypto'
 
 export const name = 'wk4lt-dsh-remote'
@@ -83,11 +83,13 @@ export function decodePickStdout(stdout, { base64 = false } = {}) {
 
 /** The Windows FolderBrowserDialog one-liner; prints base64(UTF-8) of the
  *  selected path (see decodePickStdout) or the literal CANCELED. */
-export function win32FolderPickScript() {
+export function win32FolderPickScript(initial = '') {
+  const encoded = Buffer.from(initial, 'utf8').toString('base64')
   return (
     `Add-Type -AssemblyName System.Windows.Forms;` +
     `$f = New-Object System.Windows.Forms.FolderBrowserDialog;` +
     `$f.Description = 'Select Workspace Directory';` +
+    (initial ? `$f.SelectedPath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}'));` : '') +
     `if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($f.SelectedPath)) } else { 'CANCELED' }`
   )
 }
@@ -322,13 +324,11 @@ function mirrorDirFor(remotePath, host, user, port) {
 
 /** Create the local workspace anchor and record its original SSH target. */
 function ensureMirror(remotePath, host, user, port, extra = {}) {
-  let dir = extra.mapping
-    ? path.join(mirrorRootFor(host, user, port), remotePathBase(remotePath) + '-mapped-' + shortHash(extra.mapping.revision))
-    : mirrorDirFor(remotePath, host, user, port)
+  let dir = mirrorDirFor(remotePath, host, user, port)
   const meta = { host, port, username: user, remotePath: normalizeRemotePath(remotePath), createdAt: new Date().toISOString() }
   if (extra.alias) meta.alias = String(extra.alias)
   if (extra.machineId) meta.machineId = extra.machineId
-  if (extra.mapping) meta.mapping = extra.mapping
+
   const markerPath = () => path.join(dir, '.dsh-remote-meta.json')
   const matches = marker => {
     let saved
@@ -336,10 +336,10 @@ function ensureMirror(remotePath, host, user, port, extra = {}) {
     return saved && saved.host === host && Number(saved.port || 22) === Number(port || 22)
       && (saved.username || '') === (user || '') && saved.remotePath === meta.remotePath
       && (saved.machineId || '') === (meta.machineId || '') && (saved.alias || '') === (meta.alias || '')
-      && (saved.mapping?.revision || '') === (meta.mapping?.revision || '')
+      && !saved.mapping
   }
   if (existsSync(markerPath()) && !matches(markerPath())) {
-    const identity = [host, port, user, meta.remotePath, meta.machineId, meta.alias, meta.mapping?.revision]
+    const identity = [host, port, user, meta.remotePath, meta.machineId, meta.alias, null] // preserve legacy hash input
     dir += '-ssh-' + createHash('sha256').update(JSON.stringify(identity)).digest('hex').slice(0, 16)
   }
   const marker = markerPath()
@@ -955,8 +955,8 @@ export async function apply(ctx, config) {
 
   // ── remote workspace state ────────────────────────────────────────────────
   const wsPath = () => (config.workspace || '').trim()
-  // A regular checkout stays local even when a remote workspace syncs to it.
-  const sessionWorkspace = cwd => resolveMirror(cwd, remoteWorkspacesRoot())
+  // Always route by the original session, even after working_directory changes.
+  const sessionWorkspace = (cwd, header) => resolveMirror(cwd, remoteWorkspacesRoot(), header?.createdAt)
   const mappingFingerprint = (mapping, machine) => {
     if (!mapping) return undefined
     const target = createHash('sha256').update(JSON.stringify([mapping.revision, poolKey(machine)])).digest('hex')
@@ -1127,21 +1127,14 @@ export async function apply(ctx, config) {
     if (recents > 0 || current > 0) saveMachines(machines, store.currentId, false)
     return { recents, current }
   }
-  const sessionCwd = (sessionId) => {
+  const sessionHeader = sessionId => {
     const sessions = sessionsSvc()
-    if (sessionId) return lookupSessionCwd(sessionId, { sessions, dshHome: dshBase() })
-    try {
-      if (sessions && typeof sessions.list === 'function') {
-        const s = sessions.list()[0]
-        if (s && s.header && s.header.cwd) return String(s.header.cwd)
-      }
-    } catch { /* sessions service unavailable */ }
-    return ''
+    if (sessionId) return lookupSessionHeader(sessionId, { sessions, dshHome: dshBase() })
+    try { return sessions?.list?.()[0]?.header } catch { return undefined }
   }
-  const sessionRemotePath = (sessionId) => {
-    const cwd = sessionCwd(sessionId)
-    if (!cwd) return ''
-    return sessionWorkspace(cwd).remotePath
+  const sessionRemotePath = sessionId => {
+    const header = sessionHeader(sessionId)
+    return sessionWorkspace(header?.cwd, header).remotePath
   }
 
   /**
@@ -1151,12 +1144,11 @@ export async function apply(ctx, config) {
    */
   const resolveRequestBinding = async (req, body = {}) => {
     const hint = requestSessionHint(req, body)
-    const cwd = hint.sessionId
-      ? lookupSessionCwd(hint.sessionId, { sessions: sessionsSvc(), dshHome: dshBase() })
-      : hint.local
+    const header = hint.sessionId && sessionHeader(hint.sessionId)
+    const cwd = hint.sessionId ? header?.cwd : hint.local
     if (hint.sessionId && !cwd) throw codedError('SESSION_NOT_FOUND', 'Could not resolve the requested session workspace.', { httpStatus: 404 })
     if (cwd) {
-      const { remotePath, machine, mirrorDir, mapping, broken } = sessionWorkspace(cwd)
+      const { remotePath, machine, mirrorDir, mapping, broken } = sessionWorkspace(cwd, header)
       if (broken) throw codedError('REMOTE_BINDING_MISSING', 'The remote workspace binding is missing or invalid.', { httpStatus: 409 })
       if (remotePath && machine) {
         return {
@@ -1246,7 +1238,7 @@ export async function apply(ctx, config) {
   const bindingFor = (exec) => {
     const cwd = exec?.agent?.session?.header?.cwd
     if (cwd) {
-      const { remotePath, machine, mirrorDir, mapping, broken } = sessionWorkspace(cwd)
+      const { remotePath, machine, mirrorDir, mapping, broken } = sessionWorkspace(cwd, exec.agent.session.header)
       if (broken) throw codedError('REMOTE_BINDING_MISSING', 'The remote workspace binding is missing or invalid.')
       if (remotePath && machine) {
         return {
@@ -1395,13 +1387,20 @@ export async function apply(ctx, config) {
     if (!b.host) throw new Error(`${tool}: no remote host for this session — run rw_connect first`)
     return b
   }
+  const activeMirrorDir = () => {
+    if (!wsPath()) return ''
+    const matches = readCheckouts(remoteWorkspacesRoot()).filter(item => item.until == null
+      && item.machineId === store.currentId && item.remotePath === wsPath() && poolKey(item) === poolKey(config))
+    return matches.length === 1 ? matches[0].mapping.localPath
+      : mirrorDirFor(wsPath(), config.host, config.username, config.port)
+  }
   const status = () => ({
     host: config.host,
     port: config.port,
     username: config.username,
     connected: !!pool.client,
     workspace: toDisplayPath(wsPath(), pool.platform),
-    localMirror: wsPath() ? mirrorDirFor(wsPath(), config.host, config.username, config.port) : '',
+    localMirror: activeMirrorDir(),
     currentId: store.currentId || null,
     activeSource: ephemeral ? 'ephemeral' : (store.currentId ? 'machine' : (config.host ? 'config' : 'none')),
     // Issue #13: whether THIS session is in remote mode (cwd inside a mirror).
@@ -1465,7 +1464,7 @@ export async function apply(ctx, config) {
     // what the schema default promises.
     const cwd = agent && agent.session && agent.session.header ? agent.session.header.cwd : ''
     if (!cwd) return null
-    const { remotePath, machine, broken } = sessionWorkspace(cwd)
+    const { remotePath, machine, broken } = sessionWorkspace(cwd, agent.session.header)
     if (broken) throw codedError('REMOTE_BINDING_MISSING', 'The remote workspace binding is missing or invalid.')
     if (!remotePath || !machine) return null
     if (config.fileReference === false) return { list: () => [] }
@@ -1547,7 +1546,7 @@ export async function apply(ctx, config) {
     render: (_a, v) => [{ type: 'text', text: v.text }],
   }
   const localWorkspaceEntry = (exec, requested) => {
-    const workspace = sessionWorkspace(exec?.agent?.session?.header?.cwd)
+    const workspace = sessionWorkspace(exec?.agent?.session?.header?.cwd, exec?.agent?.session?.header)
     if (!workspace.mirrorDir) throw new Error('This session has no local mirror directory.')
     const root = realpathSync(workspace.mirrorDir)
     const entry = realpathSync(path.resolve(root, requested || '.'))
@@ -2512,7 +2511,7 @@ export async function apply(ctx, config) {
     workspaceFor: agent => {
       const cwd = agent?.session?.header?.cwd
       if (!cwd) return undefined
-      const workspace = sessionWorkspace(cwd)
+      const workspace = sessionWorkspace(cwd, agent.session.header)
       return workspace.machine || workspace.broken ? 'remote' : 'local'
     },
     localMode: normalizeLocalTools(config.localTools),
@@ -2529,7 +2528,7 @@ export async function apply(ctx, config) {
   const promptWorkspace = ({ agent } = {}) => {
     const cwd = agent?.session?.header?.cwd
     if (!cwd) return undefined
-    const workspace = sessionWorkspace(cwd)
+    const workspace = sessionWorkspace(cwd, agent.session.header)
     if (workspace.broken) return workspace
     return workspace.remotePath && workspace.machine ? workspace : undefined
   }
@@ -2633,7 +2632,7 @@ export async function apply(ctx, config) {
         if (!rawPath) return
         const cwd = agent.session.header && agent.session.header.cwd
         if (!cwd) return
-        const { remotePath, machine } = sessionWorkspace(cwd)
+        const { remotePath, machine } = sessionWorkspace(cwd, agent.session.header)
         if (!remotePath || !machine) return // a LOCAL session: the core owns it
         const touched = normalizeRemotePath(rawPath)
         // Reading the workspace root itself adds no chain (the core's baseline
@@ -2822,7 +2821,7 @@ export async function apply(ctx, config) {
         resolve(decodePickStdout(stdout, { base64: !!opts.base64 }))
       })
     })
-  const pickLocalNative = async () => {
+  const pickLocalNative = async (initial) => {
     const platform = process.platform
     // Escape hatch for non-interactive hosts and for the test suite: opening a
     // real OS folder dialog from a request handler means the REQUEST waits for a
@@ -2832,20 +2831,22 @@ export async function apply(ctx, config) {
       throw new Error('已禁用本机目录选择器对话框（DSH_REMOTE_NO_NATIVE_DIALOG）—— 请直接在输入框填本地路径')
     }
     if (platform === 'darwin') {
-      return runPick('osascript', ['-e', 'set selectedFolder to choose folder with prompt "Select Workspace Directory"', '-e', 'POSIX path of selectedFolder'])
+      const command = 'choose folder with prompt "Select Workspace Directory"' + (initial ? ' default location (POSIX file (item 1 of argv))' : '')
+      return runPick('osascript', ['-e', 'on run argv', '-e', 'set selectedFolder to ' + command,
+        '-e', 'POSIX path of selectedFolder', '-e', 'end run', ...(initial ? [initial] : [])])
     }
     if (platform === 'linux') {
       try {
-        return await runPick('zenity', ['--file-selection', '--directory', '--title=Select Workspace Directory'])
+        return await runPick('zenity', ['--file-selection', '--directory', '--title=Select Workspace Directory', ...(initial ? ['--filename=' + initial + path.sep] : [])])
       } catch (err) {
-        if (err && err.code === 'ENOENT') return runPick('kdialog', ['--getexistingdirectory', '.', '--title', 'Select Workspace Directory'])
+        if (err && err.code === 'ENOENT') return runPick('kdialog', ['--getexistingdirectory', initial || '.', '--title', 'Select Workspace Directory'])
         throw err
       }
     }
     if (platform === 'win32') {
       // The selected path leaves PowerShell base64(UTF-8)-encoded so a Chinese
       // folder name survives the GBK console → UTF-8 Node decode (issue #58).
-      return runPick('powershell', ['-NoProfile', '-STA', '-Command', win32FolderPickScript()], { base64: true })
+      return runPick('powershell', ['-NoProfile', '-STA', '-Command', win32FolderPickScript(initial)], { base64: true })
     }
     throw new Error('当前系统不支持自动打开目录选择器，请在输入框直接填本地路径')
   }
@@ -3399,9 +3400,10 @@ export async function apply(ctx, config) {
           // Per-session remote context (issue #13): when a sessionId is given,
           // sessionMode reflects THAT session's cwd, not the machine default.
           if (!sessionId) return sendJson(res, 200, status())
-          const cwd = sessionCwd(sessionId)
+          const header = sessionHeader(sessionId)
+          const cwd = header?.cwd
           if (!cwd) return sendJson(res, 404, { error: 'Could not resolve the requested session workspace.' })
-          const resolved = sessionWorkspace(cwd)
+          const resolved = sessionWorkspace(cwd, header)
           if (resolved.broken) return sendJson(res, 409, { error: 'The remote workspace binding is missing or invalid.' })
           const extra = {
             sessionMode: resolved.remotePath ? 'remote' : 'local',
@@ -3428,14 +3430,8 @@ export async function apply(ctx, config) {
       },
     },
     {
-      // Map a LOCAL path (typically a session cwd that sits inside a remote
-      // mirror dir) to the remote path it mirrors, by reading each mirror
-      // dir's .dsh-remote-meta.json. NO machine-workspace fallback (issue #13):
-      // a session whose cwd is not inside any mirror is a pure LOCAL session —
-      // the sidebar must show "no remote workspace", never another machine's
-      // remembered default.
-      // Accepts either ?local=<abs path> or ?sessionId=<id> (resolved via
-      // the host sessions service header.cwd).
+      // sessionId pins the original checkout binding. A path-only query
+      // resolves the current workspace choice, never the active machine.
       kind: 'exact',
       path: '/dsh-remote/resolve-mirror',
       handler: async (req, res) => {
@@ -3443,12 +3439,14 @@ export async function apply(ctx, config) {
         try {
           const q = new URL(req.url, 'http://localhost').searchParams
           const sessionId = q.get('sessionId') || ''
-          const local = sessionId ? sessionCwd(sessionId) : (q.get('local') || '')
+          const header = sessionId && sessionHeader(sessionId)
+          const local = sessionId ? header?.cwd : (q.get('local') || '')
           if (sessionId && !local) return sendJson(res, 404, { error: 'Could not resolve the requested session workspace.' })
-          const { remotePath, mirrorDir, broken } = sessionWorkspace(local)
+          const { remotePath, mirrorDir, machine, broken } = sessionWorkspace(local, header)
           if (broken) return sendJson(res, 409, { error: 'The remote workspace binding is missing or invalid.' })
           return sendJson(res, 200, {
             local, remotePath, mirrorDir, fallback: !remotePath,
+            mirror: machine ? { ...machine, name: machineRecordFor(machine)?.name || '', dir: local, localPath: mirrorDir, remotePath } : null,
             mode: remotePath ? 'remote' : 'local',
             resolvedVia: sessionId ? 'session' : 'query',
           })
@@ -3458,21 +3456,16 @@ export async function apply(ctx, config) {
       },
     },
     {
-      // Every local mirror with its recorded remote origin (issue #49).
-      //
-      // The sidebar paints a "this session is remote" mark on a Session row, so
-      // it needs the same mapping for every visible row. One directory listing
-      // answers all of them: the client matches each row's own cwd (which it
-      // already has in the sessions snapshot) against these mirror dirs, and a
-      // row whose cwd is inside a mirror is a remote session bound to that
-      // mirror's host. Never consults the mutable active machine — a saved
-      // machine that happens to be "current" must not label a local session.
+      // Managed mirrors can be matched by path. Checkouts require a session lookup.
       kind: 'exact',
       path: '/dsh-remote/bindings',
       handler: async (req, res) => {
         if (req.method !== 'GET') return sendJson(res, 405, { error: 'method not allowed' })
         try {
-          return sendJson(res, 200, { mirrors: mirrorRegistry() })
+          // Expose only paths here. The active and historical hosts can differ
+          // for the same checkout, so the UI resolves those by session ID.
+          const checkouts = [...new Set(readCheckouts(remoteWorkspacesRoot()).map(e => e.mapping.localPath))]
+          return sendJson(res, 200, { mirrors: mirrorRegistry(), checkouts })
         } catch (err) {
           return sendJson(res, 500, { error: String((err && err.message) || err) })
         }
@@ -3537,6 +3530,12 @@ export async function apply(ctx, config) {
           if (req.method === 'GET') return sendJson(res, 200, { mappings: readMappings(root) })
           if (req.method !== 'POST') return sendJson(res, 405, { error: 'method not allowed' })
           const body = parseJsonObject(await readBody(req))
+          if (body.action === 'open-local') {
+            const local = localDirectory(body.localPath)
+            // Explicit local picks only change how future sessions open.
+            setCheckout(root, local, null)
+            return sendJson(res, 200, { ok: true, local })
+          }
           if (body.action === 'remove') {
             if (!removeMapping(root, body.id, body.revision)) {
               return sendJson(res, 409, { error: 'The mapping changed. Reload and try again.' })
@@ -3625,10 +3624,22 @@ export async function apply(ctx, config) {
           if (mapping && !readMappings(root).some(item => item.id === mapping.id && item.revision === mapping.revision)) {
             return sendJson(res, 409, { error: 'The directory mapping changed. Choose the workspace again.' })
           }
-          const local = ensureMirror(p, target.host, target.username, target.port, { ...target, mapping })
+          let local
+          if (mapping) {
+            local = localDirectory(mapping.localPath)
+            if (path.relative(local, mapping.localPath)) {
+              return sendJson(res, 409, { error: 'The mapped directory changed. Choose it again.' })
+            }
+            setCheckout(root, local, {
+              host: target.host, port: target.port, username: target.username, alias: target.alias,
+              machineId: target.machineId, remotePath: p, mapping,
+            })
+          } else {
+            local = ensureMirror(p, target.host, target.username, target.port, target)
+          }
           if (!id || store.currentId === id) persistWorkspace(p)
           if (payload.registerWorkspace !== false) await registerMirroredWorkspace(local, p, record)
-          return sendJson(res, 200, { ...status(), ok: true, path: p, localMirror: local, mirrorDir: mapping?.localPath || local })
+          return sendJson(res, 200, { ...status(), ok: true, path: p, localMirror: local, mirrorDir: local })
         } catch (err) {
           return sendJson(res, 500, { ok: false, error: String((err && err.message) || err) })
         }
@@ -3675,9 +3686,10 @@ export async function apply(ctx, config) {
           if (!operation || typeof sessionId !== 'string' || !sessionId) {
             return sendJson(res, 400, { error: 'Choose a remote session and a sync direction.' })
           }
-          const cwd = sessionCwd(sessionId)
+          const header = sessionHeader(sessionId)
+          const cwd = header?.cwd
           if (!cwd) return sendJson(res, 404, { error: 'Could not resolve the requested session workspace.' })
-          const session = sessionsSvc()?.get?.(sessionId) || { id: sessionId, header: { cwd } }
+          const session = sessionsSvc()?.get?.(sessionId) || { id: sessionId, header }
           const exec = { agent: { session } }
           const b = requireBinding(exec, operation)
           if (direction === 'push') requireRemoteSandbox(exec, 'write', { tool: operation, path: b.ws })
@@ -3710,8 +3722,21 @@ export async function apply(ctx, config) {
         try {
           let outcome = null
           let via = 'service'
+          const input = JSON.parse((await readBody(req)) || '{}')
+          let initial = ''
+          try {
+            const header = input.sessionId && sessionHeader(input.sessionId)
+            const workspace = header && sessionWorkspace(header.cwd, header)
+            const root = remoteWorkspacesRoot()
+            const saved = readMappings(root)
+            const folder = input.initial || workspace?.mapping?.localPath
+              || readCheckouts(root).findLast(e => e.until == null)?.mapping.localPath
+              || (saved.length === 1 ? saved[0].localPath : '')
+            if (folder) initial = localDirectory(sessionWorkspace(folder).mapping?.localPath || folder)
+          } catch { /* An unavailable starting folder must not disable the chooser. */ }
           const cap = await localPickCapability()
-          if (cap && cap.kind === 'native' && typeof cap.pick === 'function') {
+          // rc.5 native pick(signal) has no initial-directory parameter.
+          if (!initial && cap && cap.kind === 'native' && typeof cap.pick === 'function') {
             try {
               const pickAbort = new AbortController()
               const p = await Promise.resolve(cap.pick(pickAbort.signal || null))
@@ -3730,14 +3755,14 @@ export async function apply(ctx, config) {
           if (!outcome) {
             via = 'own'
             try {
-              outcome = await pickLocalNative()
+              outcome = await pickLocalNative(initial)
             } catch (err) {
               // No usable OS dialog (headless host, missing chooser binary):
               // fall back to the host's browse capability — fs-only, works
               // display-less — served as an in-app browser by the client
               // (backed by /dsh-remote/local-list + /dsh-remote/local-mkdir).
               if (cap && cap.kind === 'browse' && typeof cap.list === 'function') {
-                return sendJson(res, 200, { ok: true, kind: 'browse', via: 'browse' })
+                return sendJson(res, 200, { ok: true, kind: 'browse', via: 'browse', initial })
               }
               return sendJson(res, 500, { ok: false, error: String((err && err.message) || err) + ' — 可直接在输入框填本地路径' })
             }

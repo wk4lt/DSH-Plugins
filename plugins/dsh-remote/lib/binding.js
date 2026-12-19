@@ -1,22 +1,15 @@
 // Session → remote-binding resolution.
 //
-// A session's remote target is derived from its own workspace mirror, never
-// from the plugin's mutable active-machine state. That is what keeps concurrent
-// sessions on different hosts independent: with a single shared connection and
-// a single shared workspace value, one session switching machines redirected
-// every other session's commands to the wrong host (issue #25).
-//
-// The mirror directory is the durable record of that binding: `ensureMirror()`
-// writes `.dsh-remote-meta.json` with the remote origin (`host`/`port`/
-// `username`/`remotePath`) when the workspace is picked, so a session's cwd
-// alone identifies both the machine to connect to and the workspace root.
+// Mapped sessions are identified by their original directory and creation
+// time. Legacy anchors and ordinary managed mirrors still use their marker.
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
+import { checkoutAt } from './directory-mappings.cjs'
 
 /** Strip trailing separators so a mirror root and a path inside it compare cleanly. */
-const norm = (p) => path.resolve(String(p || '')).replace(/[\\/]+$/, '') || ''
+const norm = (p) => path.resolve(String(p || ''))
 
 /** Whether `base` is `dir` itself or nested under it (separator-aware, so
  *  `/a/mirror-2` is NOT treated as living inside `/a/mirror`). */
@@ -25,35 +18,26 @@ const isUnder = (base, dir) => {
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)
 }
 
-/**
- * Resolve a local session path via its managed anchor under
- * `<host>-<user>-<port>/<workspace>`. A mapped checkout lives separately from
- * that anchor. Missing or invalid metadata inside the managed root is a broken
- * binding, so remote callers can report the problem and stop.
- *
- * @param {string} local - absolute local path, typically a session's cwd.
- * @param {string} root - the mirror registry root (`$DSH_HOME/remote-workspaces`).
- * @returns {{mirrorDir: string|null, remotePath: string, machine: {host: string, port: number, username: string, alias: string}|null}}
- *   `machine` is the mirror-recorded origin (`alias` is the ~/.ssh/config alias
- *   it was created through, '' when the machine uses literal values), or null
- *   when `local` is not inside a usable mirror (in which case `remotePath` is
- *   empty too).
- */
-export function resolveMirror(local, root) {
+/** Resolve only a picked checkout or a managed mirror. Never trust a marker
+ * in a user checkout or consult the mutable current SSH machine. */
+export function resolveMirror(local, root, createdAt) {
   const empty = { mirrorDir: null, remotePath: '', machine: null }
   if (!local || !root) return empty
   const base = norm(local)
   const rootDir = norm(root)
-  if (base === rootDir || !isUnder(base, rootDir)) return empty
-
-  // Managed mirrors have two components under the registry root. This
-  // remains true for mapped workspace anchors and for legacy mirrors.
-  const [hostDir, workspaceDir] = path.relative(rootDir, base).split(path.sep)
   const broken = { ...empty, broken: true }
-  if (!workspaceDir) return broken
-  const anchorDir = path.join(rootDir, hostDir, workspaceDir)
   try {
-    const meta = JSON.parse(readFileSync(path.join(anchorDir, '.dsh-remote-meta.json'), 'utf8'))
+    let anchorDir, meta
+    if (isUnder(base, rootDir)) {
+      if (!path.relative(rootDir, base)) return empty
+      const [hostDir, workspaceDir] = path.relative(rootDir, base).split(path.sep)
+      if (!workspaceDir) return broken
+      anchorDir = path.join(rootDir, hostDir, workspaceDir)
+      meta = JSON.parse(readFileSync(path.join(anchorDir, '.dsh-remote-meta.json'), 'utf8'))
+    } else {
+      meta = checkoutAt(root, local, createdAt)
+      if (!meta) return empty
+    }
     if (!meta?.host || !meta.remotePath) return broken
     const mapping = meta.mapping
     if (mapping && (!path.isAbsolute(mapping.localPath || '') || mapping.remotePath !== meta.remotePath
@@ -89,7 +73,7 @@ export function encodeSegmentSafe(id) {
 }
 
 /** Read the cwd from a session log header (JSONL / .gz / zstd first frame). */
-export function readSessionHeaderCwd(file) {
+function readHeader(file) {
   try {
     let buf = readFileSync(file)
     if (/\.zstd$/.test(file)) buf = zlib.zstdDecompressSync(buf)
@@ -97,7 +81,7 @@ export function readSessionHeaderCwd(file) {
     const nl = buf.indexOf(10)
     if (nl < 0) return ''
     const head = JSON.parse(buf.subarray(0, nl).toString('utf8'))
-    return typeof head.cwd === 'string' ? head.cwd : ''
+    return typeof head.cwd === 'string' ? head : null
   } catch {
     return ''
   }
@@ -107,13 +91,13 @@ export function readSessionHeaderCwd(file) {
  * Resolve a session's workspace cwd from the live sessions service, then from
  * durable session logs under `$DSH_HOME/sessions`.
  */
-export function lookupSessionCwd(sessionId, { sessions, dshHome } = {}) {
+export function lookupSessionHeader(sessionId, { sessions, dshHome } = {}) {
   if (!sessionId) return ''
   try {
     if (sessions && typeof sessions.get === 'function') {
       const s = sessions.get(sessionId)
       const cwd = s && s.header && s.header.cwd
-      if (cwd) return String(cwd)
+      if (cwd) return s.header
     }
   } catch { /* sessions service unavailable */ }
   if (!dshHome) return ''
@@ -129,12 +113,15 @@ export function lookupSessionCwd(sessionId, { sessions, dshHome } = {}) {
       const logFile = ['session.v4.jsonl.zstd', 'session.jsonl.zstd', 'session.jsonl', 'session.jsonl.gz']
         .map((n) => path.join(sessDir, n)).find((p) => existsSync(p))
       if (!logFile) continue
-      const cwd = readSessionHeaderCwd(logFile)
-      if (cwd) return cwd
+      const header = readHeader(logFile)
+      if (header) return header
     }
   } catch { /* session log scan failed */ }
   return ''
 }
+
+export const readSessionHeaderCwd = file => readHeader(file)?.cwd || ''
+export const lookupSessionCwd = (id, opts) => lookupSessionHeader(id, opts)?.cwd || ''
 
 /** Pull sessionId / local from a JSON HTTP request (query string + body). */
 export function requestSessionHint(req, body = {}) {

@@ -169,7 +169,10 @@ test('explicit mappings route existing checkouts and preserve the mirror workflo
       return renderContextSnapshot(systemPrompt.refreshContext(assembly, context))
     }
     const sessions = new Map()
-    host = await createHost({ machines: [server, otherServer], services: { systemPrompt, sessions: { get: id => sessions.get(id) } } })
+    const registered = []
+    const workspaceRegistry = { create: dir => registered.push(dir) }
+    const directoryPicker = { capability: () => ({kind:'browse', list() {}}) }
+    host = await createHost({ machines: [server, otherServer], services: { workspaceRegistry, directoryPicker, systemPrompt, sessions: { get: id => sessions.get(id) } } })
     const local = path.join(host.home, 'existing-checkout')
     const other = path.join(host.home, 'another-checkout')
     mkdirSync(local)
@@ -192,15 +195,39 @@ test('explicit mappings route existing checkouts and preserve the mirror workflo
       assert.equal(result.status, 200, result.raw)
       return result.json.localMirror
     }
-    const anchor = await openMapping(alpha)
-    assert.notEqual(anchor, local)
-    const mappedContext = await runtimeContext(anchor)
+    assert.doesNotMatch(await runtimeContext(local), /remote over SSH/)
+    sessions.set('earlier', { id: 'earlier', header: { cwd: local, createdAt: 1 } })
+    assert.equal(await openMapping(alpha), local)
+    assert.deepEqual(registered, [local])
+    assert(!existsSync(path.join(host.root, '127.0.0.1-root-' + ssh.port)))
+    const mappedContext = await runtimeContext(local)
+    assert(mappedContext.includes('Current working directory: ' + JSON.stringify(local)))
+    assert(!mappedContext.includes('remote-workspaces'))
+    const resolveSession = id => host.call('/dsh-remote/resolve-mirror?sessionId=' + id, {method:'GET'})
+    assert.equal((await resolveSession('earlier')).json.mode, 'local')
+    const anchor = path.join(host.root, 'legacy', 'alpha-mapped-123')
+    mkdirSync(anchor, {recursive:true})
+    writeFileSync(path.join(anchor, '.dsh-remote-meta.json'), JSON.stringify({
+      host:server.host, username:server.username, port:server.port, machineId:server.id,
+      remotePath:alpha.remotePath, mapping:alpha,
+    }))
+    const prev = process.env.DSH_REMOTE_NO_NATIVE_DIALOG
+    process.env.DSH_REMOTE_NO_NATIVE_DIALOG = '1'
+    try {
+      for (const initial of ['', local, anchor]) {
+        const dialog = await host.call('/dsh-remote/local-pick', {body:{initial}})
+        assert.equal(dialog.json.kind,'browse',dialog.raw)
+        assert.equal(dialog.json.initial,local)
+      }
+    } finally {
+      if (prev === undefined) delete process.env.DSH_REMOTE_NO_NATIVE_DIALOG
+      else process.env.DSH_REMOTE_NO_NATIVE_DIALOG = prev
+    }
     assert.match(mappedContext, /Workspace mode: remote over SSH/)
     assert(mappedContext.includes('SSH host: root@127.0.0.1 (port ' + ssh.port + ').'))
     assert.match(mappedContext, /Remote working directory: "\/projects\/alpha"/)
     assert(mappedContext.includes('Local mirror checkout: ' + JSON.stringify(alpha.localPath)))
     assert.match(mappedContext, /Inspect the current workspace with rw_list_dir/)
-    assert.doesNotMatch(await runtimeContext(local), /remote over SSH/)
     assert.doesNotMatch(await runtimeContext(other), /remote over SSH|\/projects\/alpha/)
     const beta = (await save({ localPath: other, remotePath: '/projects/beta' })).json.mapping
     assert.equal((await host.call('/dsh-remote/mappings', { method: 'GET' })).json.mappings.length, 2)
@@ -214,12 +241,13 @@ test('explicit mappings route existing checkouts and preserve the mirror workflo
     assert.equal(readFileSync(path.join(local, 'changed.txt'), 'utf8'), 'windows version')
 
     const resolve = (folder) => host.call('/dsh-remote/resolve-mirror?local=' + encodeURIComponent(folder), { method: 'GET' })
-    assert.equal((await resolve(local)).json.mode, 'local')
+    assert.equal((await resolve(local)).json.mode, 'remote')
     assert.equal((await resolve(anchor)).json.remotePath, '/projects/alpha')
-    assert.equal(shell.resolveTarget({ cwd: local, machines: host.registryFile }).found, false)
+    assert.equal(shell.resolveTarget({ cwd: local, machines: host.registryFile }).target.remotePath, '/projects/alpha')
+    assert.equal(shell.resolveTarget({ cwd: local, machines: host.registryFile, createdAt:1 }).found, false)
     assert.equal(shell.resolveTarget({ cwd: anchor, machines: host.registryFile }).target.remotePath, '/projects/alpha')
 
-    const session = { id: 'session', header: { cwd: anchor } }
+    const session = { id: 'session', header: { cwd: local, createdAt:Date.now() } }
     sessions.set(session.id, session)
     const exec = { agent: { id: 'session', session }, signal: new AbortController().signal }
     const run = (tool, args) => host.tool(tool).execute(args, exec)
@@ -290,14 +318,19 @@ test('explicit mappings route existing checkouts and preserve the mirror workflo
     const edit = await save({ ...alpha, remotePath: '/projects/beta' })
     assert.equal(edit.status, 200)
     const betaAnchor = await openMapping(edit.json.mapping)
-    assert.notEqual(betaAnchor, anchor)
+    assert.equal(betaAnchor, local)
+    assert.equal((await resolveSession('session')).json.mirror.remotePath, '/projects/alpha')
+    assert.equal(shell.resolveTarget({ ...session.header, machines: host.registryFile }).target.remotePath, '/projects/alpha')
+    const live = (await host.call('/dsh-remote/status?sessionId=session', {method:'GET'})).json
+    assert.equal(live.localMirror,local)
+    assert.equal(live.sessionRemotePath,'/projects/alpha')
     assert.equal((await resolve(betaAnchor)).json.remotePath, '/projects/beta')
     assert.equal((await resolve(anchor)).json.remotePath, '/projects/alpha')
     assert.match((await run('rw_list_dir', {})).text, /changed\.txt/)
     assert.match((await transfer('push')).json.error, /directory mapping changed/)
     const historical = path.join(host.home, 'sessions', 'project', 'old-session')
     mkdirSync(historical, { recursive: true })
-    writeFileSync(path.join(historical, 'session.v4.jsonl.zstd'), zstdCompressSync(JSON.stringify({ cwd: anchor }) + '\n'))
+    writeFileSync(path.join(historical, 'session.v4.jsonl.zstd'), zstdCompressSync(JSON.stringify(session.header) + '\n'))
     assert.equal((await host.call('/dsh-remote/resolve-mirror?sessionId=old-session', { method: 'GET' })).json.remotePath, '/projects/alpha')
     const stale = await host.call('/dsh-remote/mappings', { body: { action: 'remove', id: alpha.id, revision: alpha.revision } })
     assert.equal(stale.status, 409)
@@ -307,6 +340,10 @@ test('explicit mappings route existing checkouts and preserve the mirror workflo
     assert(existsSync(path.join(local, '.git')))
     assert(existsSync(path.join(local, 'changed.txt')))
     assert.equal((await resolve(await openMapping(beta))).json.remotePath, beta.remotePath)
+    const localPick = await host.call('/dsh-remote/mappings', { body: { action:'open-local', localPath:other } })
+    assert.equal(localPick.json.local, other)
+    assert.equal((await resolve(other)).json.mode,'local')
+    assert.equal((await resolveSession('session')).json.remotePath, alpha.remotePath)
     assert.equal(host.routes.has('/dsh-remote/web-attach'), false)
     assert.equal(host.routes.has('/dsh-remote/update-check'), false)
     assert.equal(host.routes.has('/dsh-remote/telemetry'), false)
@@ -333,7 +370,9 @@ test('explicit mappings route existing checkouts and preserve the mirror workflo
     await assert.rejects(run('rw_list_dir', {}), { code: 'REMOTE_BINDING_CHANGED' })
     assert.equal((await read('/projects/alpha/changed.txt')).status, 409)
     unlinkSync(path.join(anchor, '.dsh-remote-meta.json'))
-    await assert.rejects(run('rw_list_dir', {}), { code: 'REMOTE_BINDING_MISSING' })
+    await assert.rejects(host.tool('rw_list_dir').execute({}, {
+      agent: { session: {header:{cwd:anchor}} },
+    }), { code:'REMOTE_BINDING_MISSING' })
     assert.equal((await resolve(anchor)).status, 409)
     assert.match(shell.resolveTarget({ cwd: anchor, machines: host.registryFile }).error, /binding is missing/)
 
@@ -414,4 +453,15 @@ test('sidebar download merges a remote directory into its existing mapped local 
   assert.match(partial.json.error, /expected a safe local directory path/)
   assert.equal(readFileSync(path.join(directory, 'local.txt'), 'utf8'), 'local only')
   assert.equal(readFileSync(path.join(directory, 'new.txt'), 'utf8'), 'download alongside the mismatch')
+})
+
+test('Windows folder picker initializes the mapped directory including Unicode and spaces',async ()=>{
+  const {win32FolderPickScript,decodePickStdout} = await import('../lib/index.js')
+  const folder = "D:\\代码目录\\AXIOM 项目's"
+  const script = win32FolderPickScript(folder)
+  assert(!script.includes(folder))
+  assert(script.indexOf('$f.SelectedPath =') >= 0 && script.indexOf('$f.SelectedPath =') < script.indexOf('$f.ShowDialog()'))
+  const encoded = script.match(/FromBase64String\('([^']+)'\)/)[1]
+  assert.equal(decodePickStdout(encoded,{base64:true}).path,folder)
+  assert(!win32FolderPickScript().includes('$f.SelectedPath ='))
 })

@@ -5,9 +5,9 @@ const path = require('node:path')
 
 const mappingFile = root => path.join(root, 'directory-mappings.json')
 
-function readMappings(root) {
+function readList(file) {
   try {
-    const records = JSON.parse(readFileSync(mappingFile(root), 'utf8'))
+    const records = JSON.parse(readFileSync(file, 'utf8'))
     if (!Array.isArray(records)) throw new Error('Invalid directory mappings file')
     return records
   } catch (error) {
@@ -33,9 +33,8 @@ function overlaps(left, right) {
   return contains(left, right) || contains(right, left)
 }
 
-function writeMappings(root, records) {
+function writeList(root, destination, records) {
   mkdirSync(root, { recursive: true })
-  const destination = mappingFile(root)
   const temporary = destination + '.' + randomUUID() + '.tmp'
   try {
     writeFileSync(temporary, JSON.stringify(records, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
@@ -43,6 +42,36 @@ function writeMappings(root, records) {
   } finally {
     rmSync(temporary, { force: true })
   }
+}
+
+const readMappings = root => readList(mappingFile(root))
+const writeMappings = (root, records) => writeList(root, mappingFile(root), records)
+
+// A checkout has a single DSH path. Keep the SSH origin separately, with the
+// interval in which NEW sessions were opened on it. A local session that
+// predates the first remote pick must never acquire SSH tools retroactively.
+const bindingFile = root => path.join(root, 'checkout-bindings.json')
+const readCheckouts = root => readList(bindingFile(root))
+const samePath = (a, b) => path.relative(a,b) === ''
+
+function checkoutAt(root, cwd, createdAt = Date.now(), descendants = false) {
+  if (!cwd || !path.isAbsolute(cwd)) return
+  return readCheckouts(root).find(({ mapping, since, until }) =>
+    since <= createdAt && (until == null || createdAt < until)
+    && (descendants ? contains(mapping.localPath, cwd) : samePath(mapping.localPath, cwd)))
+}
+
+function setCheckout(root, local, origin) {
+  const entries = readCheckouts(root)
+  const old = entries.find(e => e.until == null && samePath(e.mapping.localPath, local))
+  if (!origin && !old) return
+  if (origin && old && old.mapping.revision === origin.mapping.revision
+    && old.host === origin.host && old.username === origin.username && old.port === origin.port
+    && old.alias === origin.alias) return
+  const since = Date.now()
+  if (old) old.until = since
+  if (origin) entries.push({ ...origin, since })
+  writeList(root, bindingFile(root), entries)
 }
 
 function saveMapping(root, { id, revision, localPath, remotePath, machineId }) {
@@ -71,6 +100,7 @@ function saveMapping(root, { id, revision, localPath, remotePath, machineId }) {
     return { mapping: previous }
   }
   const mapping = { id: previous?.id || randomUUID(), revision: randomUUID(), localPath: local, remotePath, machineId }
+  if (previous) setCheckout(root, previous.localPath, null)
   writeMappings(root, [...records.filter(record => record.id !== id), mapping])
   return { mapping }
 }
@@ -79,6 +109,7 @@ function removeMapping(root, id, revision) {
   const records = readMappings(root)
   const target = records.find(record => record.id === id)
   if (!target || target.revision !== revision) return false
+  setCheckout(root, target.localPath, null)
   writeMappings(root, records.filter(record => record.id !== id))
   return true
 }
@@ -93,4 +124,4 @@ function mappingForLocal(root, cwd) {
   }
 }
 
-module.exports = { readMappings, localDirectory, saveMapping, removeMapping, mappingForLocal }
+module.exports = { readCheckouts, checkoutAt, setCheckout, readMappings, localDirectory, saveMapping, removeMapping, mappingForLocal }

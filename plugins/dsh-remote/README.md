@@ -1,8 +1,8 @@
-# DSH 远程工作区 0.1.15
+# DSH 远程工作区 0.1.16
 
-适配 DSH **0.2.2-rc.5**。本版修复了下载目录遇到符号链接或特殊文件时中断的问题。使用前请阅读[覆盖规则](#工作区全量传输)。
+适配 DSH **0.2.2-rc.5**。有目录映射时，DSH 工作区、会话初始目录和文件夹选择器使用真实的本地镜像路径。使用前请阅读[覆盖规则](#工作区全量传输)。
 
-在 DSH 中打开 SSH 服务器上的项目目录。可选择已有本地 checkout 作为同步目录。
+例如本地 `D:\code\AXIOM` 映射到远程 `/home/user/sjr`，DSH 显示的工作目录是 `D:\code\AXIOM`。远程工具仍通过 SSH 在 `/home/user/sjr` 操作。本地选择器从映射目录打开。打开工作区不会自动全量传输。
 
 基于 [flymysql/dsh-remote 0.8.80](https://github.com/flymysql/dsh-remote/tree/e851f93) 修改，保留 [MIT 许可证及上游版权声明](LICENSE)。
 
@@ -33,9 +33,13 @@ dsh plugin --profile desktop add 'file:./plugins/dsh-remote' --registry $Registr
 
 源码可以直接从 ZIP 解压使用。保留 `file:` 前缀，profile 安装器会安装插件的运行依赖。裸目录路径默认会创建 `link:`，此时依赖必须已经安装在源码目录里。
 
-**从旧版升级**时，`git pull` 只更新源码目录，通过 `file:` 安装到 profile 的副本需要重装。重新打开 DSH 后，在插件详情确认 `@wk4lt/dsh-remote` 为 `0.1.15`，远程会话顶部的主机标记菜单应显示「全量下载」和「全量上传」。
+**从旧版升级**时，`git pull` 只更新源码目录，通过 `file:` 安装到 profile 的副本需要重装。重新打开 DSH 后，在插件详情确认 `@wk4lt/dsh-remote` 为 `0.1.16`，远程会话顶部的主机标记菜单应显示「全量下载」和「全量上传」。
 
 插件随包提供裁剪后的 `ssh2@1.17.0`，不包含原生加速模块或安装构建脚本，无需批准 pnpm 构建脚本。加密使用 Node 内置 OpenSSL，Poly1305 使用上游 JavaScript/WebAssembly 实现；SSH/SFTP 功能完整，大批量传输可能略慢于原生加速版本。来源、裁剪内容和升级流程见 [vendor/ssh2/VENDOR.md](vendor/ssh2/VENDOR.md)。
+
+从安装包升级时请先解压，进入含 `dsh-remote` 子目录的文件夹，在该目录执行上述 remove 命令和 `dsh plugin --profile desktop add 'file:./dsh-remote'`。安装器需要能访问配置的 npm 源或已缓存的依赖。
+
+**已有映射**　原有会话仍保留创建时的工作目录。升级后请在「添加工作区 → 远程」选择服务器和「使用已保存的目录映射」，确认本地路径后点击「设为远程工作区」，在该工作区新建会话。无需删除旧工作区、手工移动文件或重新下载。
 
 重新打开 DSH 后，在「设置 → 远程工作区」检查「远程服务器」和「目录映射」两栏。运行依赖从配置的 npm 源获取，Host peer 依赖由当前 DSH 提供。安装步骤可以直接使用仓库自带的 `package.json`。
 
@@ -43,8 +47,8 @@ dsh plugin --profile desktop add 'file:./plugins/dsh-remote' --registry $Registr
 
 - **设置 → 远程工作区 → 远程服务器**列出 DSH 保存的连接，可编辑、测试或删除。点击「从 ~/.ssh/config 导入」可选择一个 SSH 别名，把解析出的连接参数保存到 DSH。升级后需要导入旧版保存的别名，或编辑它并填写实际连接参数。原机器 ID 继续用于关联工作区和目录映射。
 - **目录映射**按服务器分组。展开对应服务器的新增或编辑弹窗，选择已有本地目录并填写远端绝对路径。
-- **工作区选择器 → 远程**选择服务器后，手动输入远端目录，或使用「浏览」和「从主目录浏览」选择目录。后者从当前 SSH 用户的主目录开始。勾选「映射到已有本地目录」时，插件验证两端目录并记录对应关系，使用选中的 checkout 作为手动同步的目录。未勾选时，插件创建一个空的托管镜像。两种方式都通过 SSH 查看和操作远端项目。
-- **工作区选择器 → 本地**可以打开同一个 checkout，使用 DSH 原生工具在本机操作。
+- **工作区选择器 → 远程**选择服务器后，可直接选择保存的映射。也可手动输入远端目录，或使用「浏览」和「从主目录浏览」选择目录。后者从当前 SSH 用户的主目录开始。当服务器和远端目录唯一匹配一条已保存的映射时自动填入本地路径。勾选「映射到已有本地目录」时，插件验证两端目录并使用选中的 checkout 作为 DSH 工作区和手动同步的目录。未勾选时，插件创建一个空的托管镜像。两种方式都通过 SSH 查看和操作远端项目。
+- **工作区选择器 → 本机**可以打开同一个 checkout，后续新会话使用 DSH 原生工具在本机操作。再次从远程选择该映射即可启用 SSH。
 
 远程会话固定使用打开时的 SSH 主机和项目根目录。切换活动服务器或修改目录映射后，已有会话仍使用自己的绑定。如果原来的 SSH 目标已不可用，请从「远程」打开新工作区。模型通过 DSH 运行时上下文获得远程根目录和本地镜像路径。
 
@@ -92,7 +96,7 @@ Windows 本地无需安装 Python、Tar 或 rsync。远端助手随 SSH 命令�
 
 1. 遇到 `Failed to fetch`，先重新打开原会话的主机菜单查询任务。状态未知时先核对目标端文件，再决定是否重传。界面请求失败不能证明远端没写入。
 2. 若一直显示 SFTP，在远端执行 `python3 -I -c 'import gzip, tarfile, sys; print(sys.version)'`，确认版本和模块可用。检查账号是否只允许 SFTP，或登录脚本是否向标准输出打印欢迎消息。
-3. 旧版若出现 `transfer: not a regular file or directory: runtime/bin/python`，请确认插件详情中的版本已更新到 0.1.15。无需删除远程链接。
+3. 旧版若出现 `transfer: not a regular file or directory: runtime/bin/python`，请确认插件详情中的版本已更新到 0.1.16。无需删除远程链接。
 4. 若显示解包失败，检查当前文件的类型、目标目录写权限、剩余空间，以及 Windows 是否有同名文件被占用。快传开始后发生错误不会自动用 SFTP 再覆盖一遍。
 5. 日志和反馈请包含插件版本、DSH 版本、后端种类、方向、面板传输方式和失败阶段。请去掉密码、密钥和真实主机信息。
 
@@ -111,6 +115,6 @@ Linux 完整测试还需要 Python 3 和系统 ssh 客户端。测试只使用�
 
 升级到 0.1.6 后，旧的托管远程会话可以直接打开。以前直接以 checkout 路径打开的会话按本地会话处理。从「远程」重新选择服务器和项目目录可建立独立的远程会话。
 
-连接、映射和同步记录保存在 `$DSH_HOME/remote-workspaces` 下，默认使用 `~/.dsh/remote-workspaces`。连接使用其中的 `machines.json`。OpenSSH 后端和远程终端加载同目录下的 `ssh_config`，可用「打开插件 SSH 配置」编辑 Kerberos 等 OpenSSH 选项。
+连接、映射和同步记录保存在 `$DSH_HOME/remote-workspaces` 下，默认使用 `~/.dsh/remote-workspaces`。连接使用其中的 `machines.json`。`directory-mappings.json` 保存映射，`checkout-bindings.json` 保存使用该目录的 SSH 目标和生效时间段。请一起备份这些文件。会话按初始目录和创建时间匹配，未映射时仍使用托管镜像。OpenSSH 后端和远程终端加载同目录下的 `ssh_config`，可用「打开插件 SSH 配置」编辑 Kerberos 等 OpenSSH 选项。
 
 包含 `ProxyCommand` 或多跳 `ProxyJump` 的连接需在插件的 `ssh_config` 中手动配置，并选择 OpenSSH 后端。
