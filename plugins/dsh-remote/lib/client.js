@@ -263,6 +263,8 @@ window.__ModuleLoader__.load({
         'picker.openSysPicker': '打开系统文件夹选择器',
         'picker.opening': '打开中…',
         'picker.remoteMachine': '远程机器:',
+        'picker.mapping': '目录映射:',
+        'picker.chooseMapping': '选择已保存的映射',
         'picker.chooseMachine': '— 选择机器 —',
         'picker.noMachines': '还没有机器，请先在设置里添加',
         'picker.machineListFailed': '读取远程机器失败：{msg}',
@@ -550,6 +552,8 @@ window.__ModuleLoader__.load({
         'picker.openSysPicker': 'Open system folder picker',
         'picker.opening': 'Opening…',
         'picker.remoteMachine': 'Remote machine:',
+        'picker.mapping': 'Mapping:',
+        'picker.chooseMapping': 'Choose a saved mapping',
         'picker.chooseMachine': '— choose a machine —',
         'picker.noMachines': 'No machines yet — add one in Settings first',
         'picker.machineListFailed': 'Could not load remote machines: {msg}',
@@ -1557,6 +1561,18 @@ window.__ModuleLoader__.load({
       return React.createElement('span', { key: 'crumb', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block', maxWidth: '100%' } }, crumbs)
     }
 
+    function pickerSelect(label, props, placeholder, options) {
+      return h('label', { style: { display: 'contents' } },
+        h('span', { style: { fontSize: 12, opacity: 0.8, whiteSpace: 'nowrap' } }, label),
+        h('select', {
+          className: 'dsh-rw-input', 'aria-label': label,
+          style: { ...inputS, minWidth: 0, width: '100%', textOverflow: 'ellipsis' },
+          ...props,
+        }, h('option', { value: '', disabled: true }, placeholder), ...options))
+    }
+
+    const mappingLabel = item => item.localPath + ' ↔ ' + item.remotePath
+
     function DirPicker(props) {
       // initialMachineId lets a caller open the picker FOR a specific machine. The
       // settings page needs it: 选目录 on a non-current machine must not silently
@@ -1577,11 +1593,12 @@ window.__ModuleLoader__.load({
       const { machines, loading: machinesLoading, error: machinesError } = machineList
       const [machineId, setMachineId] = React.useState('')
       const [path, setPath] = React.useState('')
-      const matching = savedMappings.filter(m => m.machineId === machineId
-        && m.remotePath.replace(/[\\/]+$/, '') === path.trim().replace(/[\\/]+$/, ''))
+      const machineMappings = savedMappings.filter(m => m.machineId === machineId)
+      const matching = machineMappings.filter(m => m.remotePath.replace(/[\\/]+$/, '') === path.trim().replace(/[\\/]+$/, ''))
       const saved = matching.length === 1 ? matching[0] : null
       const mapLocal = explicitMapping ?? !!saved
       const mappedPath = customPath ?? saved?.localPath ?? ''
+      const selectedMapping = mapLocal && matching.find(item => item.localPath === mappedPath)
       const [err, setErr] = React.useState('')
       const [loading, setLoading] = React.useState(false)
       const [levels, setLevels] = React.useState(null)
@@ -1856,9 +1873,8 @@ window.__ModuleLoader__.load({
         setErr('')
         closeBrowser()
         try {
-          const selected = matching.find(item => item.localPath === mappedPath)
           const mapping = mapLocal
-            ? selected || await saveDirectoryMapping({ machineId, remotePath: target, localPath: mappedPath }, mappingConfirm.ask, machines)
+            ? selectedMapping || await saveDirectoryMapping({ machineId, remotePath: target, localPath: mappedPath }, mappingConfirm.ask, machines)
             : null
           if (pickerSessionRef.current !== session || (mapLocal && !mapping)) return
           setSetupPhase('picker.openingWorkspace')
@@ -2092,27 +2108,25 @@ window.__ModuleLoader__.load({
               localPop ? renderLocalPopup() : null,
             )
           : React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, minHeight: 0, overflowY: 'auto' } },
-              h('label', { style: { display: 'flex', gap: 6, alignItems: 'center' } },
-                h('span', { style: { fontSize: 12, opacity: 0.8, whiteSpace: 'nowrap' } }, tr('picker.remoteMachine')),
-                h('select', { className: 'dsh-rw-input', 'aria-label': tr('picker.remoteMachine'),
-                  style: { ...inputS, minWidth: 0, maxWidth: 320, textOverflow: 'ellipsis' },
+              h('div', { style: { display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', gap: '8px 6px', alignItems: 'center' } },
+                pickerSelect(tr('picker.remoteMachine'), {
                   value: machineId ? 'machine:' + machineId : '', disabled: machinesLoading || busy || mappingBusy,
                   onChange: e => selectMachine(machines.find(machine => 'machine:' + machine.id === e.target.value)),
-                }, h('option', { value: '', disabled: true }, machinePlaceholder),
-                ...machines.map(machine => h('option', { key: machine.id, value: 'machine:' + machine.id, disabled: !!machine.useSshConfig },
-                  `${machine.name || machine.host} (${machineAddress(machine)})` + (machine.useSshConfig ? ' · ' + tr('settings.sshImportRequired') : '')))),
+                }, machinePlaceholder, machines.map(machine =>
+                  h('option', { key: machine.id, value: 'machine:' + machine.id, disabled: !!machine.useSshConfig },
+                    `${machine.name || machine.host} (${machineAddress(machine)})` + (machine.useSshConfig ? ' · ' + tr('settings.sshImportRequired') : '')))),
+                machineMappings.length ? pickerSelect(tr('picker.mapping'), {
+                  'aria-label': tr('mapping.saved'), disabled: busy || mappingBusy,
+                  value: selectedMapping?.id || '', title: selectedMapping ? mappingLabel(selectedMapping) : undefined,
+                  onChange: e => {
+                    const item = machineMappings.find(m => m.id === e.target.value)
+                    if (!item) return
+                    closeBrowser(); setErr(''); setPath(item.remotePath)
+                    setMapLocal(true); setMappedPath(item.localPath)
+                  },
+                }, tr('picker.chooseMapping'), machineMappings.map(item =>
+                  h('option', { key: item.id, value: item.id }, mappingLabel(item)))) : null,
               ),
-              savedMappings.some(item => item.machineId === machineId) ? h('select', {
-                className: 'dsh-rw-input', 'aria-label': tr('mapping.saved'), disabled: mappingBusy, value: '',
-                onChange: e => {
-                  const item = savedMappings.find(m => m.id === e.target.value && m.machineId === machineId)
-                  if (!item) return
-                  closeBrowser(); setErr(''); setPath(item.remotePath)
-                  setMapLocal(true); setMappedPath(item.localPath)
-                },
-              }, h('option', { value: '', disabled: true }, tr('mapping.saved')),
-              ...savedMappings.filter(item => item.machineId === machineId).map(item =>
-                h('option', { key: item.id, value: item.id }, item.localPath + ' ↔ ' + item.remotePath))) : null,
               machinesError ? h('div', { role: 'alert', style: { color: T.danger, fontSize: 12 } }, tr('picker.machineListFailed', { msg: machinesError })) : null,
               React.createElement('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
                 React.createElement('input', {

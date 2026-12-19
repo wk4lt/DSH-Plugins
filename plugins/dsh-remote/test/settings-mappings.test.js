@@ -373,6 +373,38 @@ test('remote paths are typed or selected through Browse', async () => {
   }
 })
 
+test('saved mappings share the machine selector style and track the current pair of paths', async t => {
+  const ui = mountClient({ fetch: async url => {
+    if (url.endsWith('/machines')) return response({ machines: [machine, { ...machine, id: 'other', host: 'other' }], currentId: machine.id })
+    if (url.endsWith('/mappings')) return response({ mappings: [mappings[0], { ...mappings[1], remotePath: mappings[0].remotePath }] })
+    throw Error(url)
+  } })
+  t.after(() => ui.dispose())
+  const picker = ui.component('sidebar.workspaces.directoryFlow')
+  const render = () => ui.settleComponent(picker, { open: true, onPicked() {}, onCancel() {} })
+  const selectors = tree => ui.elements(tree).filter(node => node.type === 'select').map(node => node.props)
+  ui.button(await render(), /^远程$/).el.props.onClick()
+  const [server, saved] = selectors(await render())
+  assert.equal(saved.className, server.className)
+  assert.ok(server.style.borderRadius)
+  assert.deepEqual(saved.style, server.style)
+  assert.equal(saved.value, '')
+  saved.onChange({ target: { value: 'b' } })
+  const chosen = await render()
+  const selected = selectors(chosen)[1]
+  assert.equal(selected.value, 'b')
+  assert.equal(selected.title, mappings[1].localPath + ' ↔ ' + mappings[0].remotePath)
+  ui.components(chosen).find(el => el.type.name === 'LocalMappingDirectory').props.onChange(mappings[0].localPath)
+  const changed = await render()
+  assert.equal(selectors(changed)[1].value, 'a')
+  ui.inputs(changed).find(field => field.type === 'checkbox').onChange({ target: { checked: false } })
+  const [current, cleared] = selectors(await render())
+  assert.equal(cleared.value, '')
+  assert.equal(cleared.title, undefined)
+  current.onChange({ target: { value: 'machine:other' } })
+  assert.equal(selectors(await render()).length, 1)
+})
+
 test('all rc.5 workspace pickers return the saved Windows checkout and never the managed directory', async t => {
   const picked = []
   let submitted
@@ -403,6 +435,7 @@ test('all rc.5 workspace pickers return the saved Windows checkout and never the
       ui.elements(tree).find(node=>node.props['aria-label']==='使用已保存的目录映射').props.onChange({target:{value:'a'}})
     }
     const chosen = await render()
+    assert.equal(ui.elements(chosen).find(node => node.props['aria-label'] === '使用已保存的目录映射').props.value, 'a')
     assert.equal(ui.components(chosen).find(el=>el.type.name==='LocalMappingDirectory').props.value,mappings[0].localPath)
     await ui.button(chosen,/^设为远程工作区$/).el.props.onClick()
     assert.equal(submitted.mappingId,'a')
