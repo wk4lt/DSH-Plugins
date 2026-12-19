@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import childProcess from 'node:child_process'
+import { syncBuiltinESMExports } from 'node:module'
 import { existsSync, mkdirSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -212,14 +214,31 @@ test('explicit mappings route existing checkouts and preserve the mirror workflo
       remotePath:alpha.remotePath, mapping:alpha,
     }))
     const prev = process.env.DSH_REMOTE_NO_NATIVE_DIALOG
-    process.env.DSH_REMOTE_NO_NATIVE_DIALOG = '1'
+    const calls = []
+    const original = childProcess.execFile
     try {
-      for (const initial of ['', local, anchor]) {
-        const dialog = await host.call('/dsh-remote/local-pick', {body:{initial}})
-        assert.equal(dialog.json.kind,'browse',dialog.raw)
-        assert.equal(dialog.json.initial,local)
+      process.env.DSH_REMOTE_NO_NATIVE_DIALOG = '0'
+      childProcess.execFile = (bin, args, options, done) => {
+        calls.push({ bin, args, options })
+        done(null, 'CANCELED', '')
       }
+      syncBuiltinESMExports()
+      for (const initial of ['', local, anchor]) {
+        const dialog = await host.call('/dsh-remote/local-pick', { body: { initial, desktop: true } })
+        assert.equal(dialog.json.cancelled, true, dialog.raw)
+        const { bin, args, options } = calls.at(-1)
+        if (bin === 'powershell.exe') assert.equal(options.env.DSH_REMOTE_PICK_INITIAL, local)
+        else if (bin === 'zenity') assert(args.includes('--filename=' + local + path.sep))
+        else assert(args.includes(local))
+      }
+      assert.equal(calls.length, 3)
+      process.env.DSH_REMOTE_NO_NATIVE_DIALOG = '1'
+      const disabled = await host.call('/dsh-remote/local-pick')
+      assert.equal(disabled.status, 500)
+      assert.match(disabled.json.error, /DSH_REMOTE_NO_NATIVE_DIALOG/)
     } finally {
+      childProcess.execFile = original
+      syncBuiltinESMExports()
       if (prev === undefined) delete process.env.DSH_REMOTE_NO_NATIVE_DIALOG
       else process.env.DSH_REMOTE_NO_NATIVE_DIALOG = prev
     }
@@ -455,13 +474,33 @@ test('sidebar download merges a remote directory into its existing mapped local 
   assert.equal(readFileSync(path.join(directory, 'new.txt'), 'utf8'), 'download alongside the mismatch')
 })
 
-test('Windows folder picker initializes the mapped directory including Unicode and spaces',async ()=>{
-  const {win32FolderPickScript,decodePickStdout} = await import('../lib/index.js')
+test('local picks use the Desktop bridge or native service once, without browser routes', async t => {
+  let calls = 0
+  const directoryPicker = { capability: () => ({
+    kind: 'native', pick: async () => { calls++; return null },
+  }) }
+  const host = await createHost({ services: { directoryPicker } })
+  t.after(() => host.dispose())
+  assert.equal(host.routes.has('/dsh-remote/local-list'), false)
+  assert.equal(host.routes.has('/dsh-remote/local-mkdir'), false)
+  const desktop = await host.call('/dsh-remote/local-pick', { body: { desktop: true } })
+  assert.equal(desktop.json.via, 'desktop')
+  assert.equal(calls, 0)
+  const native = await host.call('/dsh-remote/local-pick')
+  assert.equal(native.json.cancelled, true)
+  assert.equal(calls, 1)
+})
+
+test('Windows uses the Explorer folder dialog, accepts a starting folder as data and reports cancellation', async () => {
+  const { win32FolderPickScript, decodePickStdout } = await import('../lib/index.js')
+  const script = win32FolderPickScript()
+  assert.match(script, /IFileOpenDialog/)
+  assert.match(script, /FOS_PICKFOLDERS/)
+  assert.match(script, /Pick\(\$env:DSH_REMOTE_PICK_INITIAL\)/)
+  assert(script.indexOf('dialog.SetFolder(folder)') > 0)
+  assert(script.indexOf('dialog.SetFolder(folder)') < script.indexOf('dialog.Show(IntPtr.Zero)'))
+  assert.doesNotMatch(script, /FolderBrowserDialog/)
   const folder = "D:\\代码目录\\AXIOM 项目's"
-  const script = win32FolderPickScript(folder)
-  assert(!script.includes(folder))
-  assert(script.indexOf('$f.SelectedPath =') >= 0 && script.indexOf('$f.SelectedPath =') < script.indexOf('$f.ShowDialog()'))
-  const encoded = script.match(/FromBase64String\('([^']+)'\)/)[1]
-  assert.equal(decodePickStdout(encoded,{base64:true}).path,folder)
-  assert(!win32FolderPickScript().includes('$f.SelectedPath ='))
+  assert.equal(decodePickStdout(Buffer.from(folder).toString('base64'), { base64: true }).path, folder)
+  assert.equal(decodePickStdout('CANCELED', { base64: true }).cancelled, true)
 })

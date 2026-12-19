@@ -444,28 +444,66 @@ test('all rc.5 workspace pickers return the saved Windows checkout and never the
   assert.deepEqual(picked, Array(3).fill(mappings[0].localPath))
 })
 
-test('the browse fallback opens the mapped directory, and the header uses the session binding', async t=>{
+test('Local opens one native picker directly, ignores stale answers and adopts only confirmed paths', async t => {
+  let calls = 0, finish
+  const adopted = [], submitted = []
+  const ui = mountClient({
+    desktopPicker: { pick: () => { calls++; return new Promise(resolve => { finish = resolve }) } },
+    fetch: async (url, opts) => {
+      if (url.endsWith('/machines')) return response({ machines: [machine] })
+      if (url.endsWith('/local-pick')) {
+        assert.equal(JSON.parse(opts.body).desktop, true)
+        return response({ via: 'desktop' })
+      }
+      if (url.endsWith('/mappings') && opts.method === 'POST') {
+        const body = JSON.parse(opts.body)
+        assert.equal(body.action, 'open-local')
+        submitted.push(body.localPath)
+        return response({ local: body.localPath })
+      }
+      if (url.endsWith('/mappings')) return response({ mappings: [] })
+      if (url.endsWith('/bindings')) return response({ mirrors: [], checkouts: [] })
+      throw Error(url)
+    },
+  })
+  t.after(() => ui.dispose())
+  const picker = ui.component('workspace.picker.directoryFlow')
+  const render = () => ui.settleComponent(picker, { open: true, onPicked: p => adopted.push(p), onCancel() {} })
+  const start = async () => {
+    const click = ui.button(await render(), /^本机$/).el.props.onClick
+    click(); click()
+    await ui.tick()
+    assert.doesNotMatch(ui.text(await render()), /选用此本地路径|打开系统文件夹选择器/)
+  }
+  await start()
+  assert.equal(calls, 1)
+  finish(null)
+  await ui.tick()
+  await start()
+  // This harness runs effects only on mount, so explicitly unmount and reopen.
+  ui.dispose()
+  ui.resetState()
+  await render()
+  finish('stale')
+  await ui.tick()
+  assert.deepEqual(submitted, [])
+  await start()
+  finish(mappings[0].localPath)
+  await ui.tick()
+  assert.equal(calls, 3)
+  assert.deepEqual(submitted, [mappings[0].localPath])
+  assert.deepEqual(adopted, submitted)
+})
+
+test('the header uses the session binding', async t => {
   const local = mappings[0].localPath
-  let listed
-  const ui = mountClient({ fetch: async (url) => {
-    if (url.endsWith('/machines')) return response({machines:[machine]})
-    if (url.endsWith('/mappings')) return response({mappings})
-    if (url.endsWith('/local-pick')) return response({kind:'browse', initial:local})
-    if (url.includes('/local-list?')) {
-      listed = new URL(url,'http://localhost').searchParams.get('path')
-      return response({path:listed, entries:[], crumbs:[]})
-    }
+  const ui = mountClient({ fetch: async url => {
     if (url.endsWith('/bindings')) return response({mirrors:[],checkouts:[local]})
     if (url.includes('/resolve-mirror?sessionId=remote')) return response({mirror:{dir:local,host:'test-host',remotePath:'/test'}})
     if (url.includes('/resolve-mirror?sessionId=local')) return response({mirror:null})
     throw Error(url)
   }})
   t.after(()=>ui.dispose())
-  const picker = ui.component('workspace.picker.directoryFlow')
-  const tree = await ui.settleComponent(picker,{open:true,onPicked:()=>assert.fail(),onCancel(){}})
-  ui.button(tree,/打开系统文件夹选择器/).el.props.onClick()
-  await ui.tick()
-  assert.equal(listed,local)
   for(const id of ['remote','local']) {
     ui.resetState()
     const chip = ui.component('conversation.session.header.utilities')

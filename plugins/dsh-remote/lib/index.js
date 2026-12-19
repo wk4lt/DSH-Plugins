@@ -81,17 +81,16 @@ export function decodePickStdout(stdout, { base64 = false } = {}) {
   return p === 'CANCELED' ? { cancelled: true } : (p ? { path: p } : { cancelled: true })
 }
 
-/** The Windows FolderBrowserDialog one-liner; prints base64(UTF-8) of the
- *  selected path (see decodePickStdout) or the literal CANCELED. */
-export function win32FolderPickScript(initial = '') {
-  const encoded = Buffer.from(initial, 'utf8').toString('base64')
-  return (
-    `Add-Type -AssemblyName System.Windows.Forms;` +
-    `$f = New-Object System.Windows.Forms.FolderBrowserDialog;` +
-    `$f.Description = 'Select Workspace Directory';` +
-    (initial ? `$f.SelectedPath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}'));` : '') +
-    `if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($f.SelectedPath)) } else { 'CANCELED' }`
-  )
+// PowerShell is only the STA host for the Windows Shell dialog. Keep paths
+// out of the command source and independent of the console code page.
+export function win32FolderPickScript() {
+  const source = readFileSync(new URL('./WindowsFolderPicker.cs', import.meta.url), 'utf8')
+  return `$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+${source}
+'@
+$folder = [WindowsFolderPicker]::Pick($env:DSH_REMOTE_PICK_INITIAL)
+if ($folder) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($folder)) } else { 'CANCELED' }`
 }
 
 /** The rw_* tools a LOCAL session keeps under `localTools: 'bootstrap'`
@@ -2809,7 +2808,7 @@ export async function apply(ctx, config) {
   const PICK_TIMEOUT_MS = 120000
   const runPick = (bin, args, opts = {}) =>
     new Promise((resolve, reject) => {
-      execFile(bin, args, { timeout: PICK_TIMEOUT_MS, maxBuffer: 1 << 20 }, (err, stdout, stderr) => {
+      execFile(bin, args, { timeout: PICK_TIMEOUT_MS, maxBuffer: 1 << 20, windowsHide: true, env: opts.env }, (err, stdout, stderr) => {
         if (err) {
           const code = err.code
           const msg = String(stderr || '')
@@ -2826,7 +2825,7 @@ export async function apply(ctx, config) {
     // Escape hatch for non-interactive hosts and for the test suite: opening a
     // real OS folder dialog from a request handler means the REQUEST waits for a
     // human. In a headless host (or CI) that is a hang nobody can see or cancel —
-    // the route then falls back to its browse capability / "type the path" hint.
+    // the client can still accept a manually entered local path.
     if (String(process.env.DSH_REMOTE_NO_NATIVE_DIALOG || '') && process.env.DSH_REMOTE_NO_NATIVE_DIALOG !== '0') {
       throw new Error('已禁用本机目录选择器对话框（DSH_REMOTE_NO_NATIVE_DIALOG）—— 请直接在输入框填本地路径')
     }
@@ -2844,9 +2843,10 @@ export async function apply(ctx, config) {
       }
     }
     if (platform === 'win32') {
-      // The selected path leaves PowerShell base64(UTF-8)-encoded so a Chinese
-      // folder name survives the GBK console → UTF-8 Node decode (issue #58).
-      return runPick('powershell', ['-NoProfile', '-STA', '-Command', win32FolderPickScript(initial)], { base64: true })
+      const command = Buffer.from(win32FolderPickScript(), 'utf16le').toString('base64')
+      return runPick('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', command], {
+        base64: true, env: { ...process.env, DSH_REMOTE_PICK_INITIAL: initial },
+      })
     }
     throw new Error('当前系统不支持自动打开目录选择器，请在输入框直接填本地路径')
   }
@@ -2861,22 +2861,6 @@ export async function apply(ctx, config) {
     } catch {
       return null
     }
-  }
-
-  /** Windows has no single filesystem root — enumerate fixed/mapped drive
-   * letters so the in-app browser can switch between them (the browse
-   * backend's crumbs stop at the current drive's root). Empty on POSIX. */
-  const listLocalDrives = () => {
-    if (process.platform !== 'win32') return []
-    const out = []
-    for (let i = 67; i <= 90; i++) { // C..Z (A/B are legacy floppy — skip)
-      const root = String.fromCharCode(i) + ':\\'
-      try {
-        statSync(root)
-        out.push({ name: root.slice(0, -1), path: root })
-      } catch {}
-    }
-    return out
   }
 
   /**
@@ -3720,8 +3704,6 @@ export async function apply(ctx, config) {
       handler: async (req, res) => {
         if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' })
         try {
-          let outcome = null
-          let via = 'service'
           const input = JSON.parse((await readBody(req)) || '{}')
           let initial = ''
           try {
@@ -3734,88 +3716,20 @@ export async function apply(ctx, config) {
               || (saved.length === 1 ? saved[0].localPath : '')
             if (folder) initial = localDirectory(sessionWorkspace(folder).mapping?.localPath || folder)
           } catch { /* An unavailable starting folder must not disable the chooser. */ }
-          const cap = await localPickCapability()
-          // rc.5 native pick(signal) has no initial-directory parameter.
-          if (!initial && cap && cap.kind === 'native' && typeof cap.pick === 'function') {
-            try {
-              const pickAbort = new AbortController()
-              const p = await Promise.resolve(cap.pick(pickAbort.signal || null))
-              pickAbort.abort()
-              outcome = (typeof p === 'string' && p) ? { path: p } : { cancelled: true }
-            } catch (err) {
-              outcome = null
+          // Both rc.5 native APIs take no starting directory. For a mapped
+          // checkout open the platform dialog with the resolved path instead.
+          if (!initial) {
+            if (input.desktop === true) return sendJson(res, 200, { ok: true, via: 'desktop' })
+            const cap = await localPickCapability()
+            if (cap?.kind === 'native' && typeof cap.pick === 'function') {
+              const chosen = await cap.pick(new AbortController().signal)
+              return sendJson(res, 200, { ok: true, via: 'service', ...(chosen ? { path: chosen } : { cancelled: true }) })
             }
           }
-          // Prefer a REAL OS dialog over the browse backend: operators expect
-          // an Explorer-style chooser, and the own spawn (PowerShell
-          // FolderBrowserDialog / osascript / zenity-kdialog) works even where
-          // the host mounted browse — DSH Desktop (Electron) deliberately
-          // mounts browse on win32 because the native backend's koffi dialog
-          // worker cannot run under Electron, but a plain child process can.
-          if (!outcome) {
-            via = 'own'
-            try {
-              outcome = await pickLocalNative(initial)
-            } catch (err) {
-              // No usable OS dialog (headless host, missing chooser binary):
-              // fall back to the host's browse capability — fs-only, works
-              // display-less — served as an in-app browser by the client
-              // (backed by /dsh-remote/local-list + /dsh-remote/local-mkdir).
-              if (cap && cap.kind === 'browse' && typeof cap.list === 'function') {
-                return sendJson(res, 200, { ok: true, kind: 'browse', via: 'browse', initial })
-              }
-              return sendJson(res, 500, { ok: false, error: String((err && err.message) || err) + ' — 可直接在输入框填本地路径' })
-            }
-          }
-          if (outcome.cancelled) return sendJson(res, 200, { ok: true, cancelled: true, via })
-          return sendJson(res, 200, { ok: true, path: outcome.path, via })
+          const outcome = await pickLocalNative(initial)
+          return sendJson(res, 200, { ok: true, via: 'own', ...outcome })
         } catch (err) {
-          return sendJson(res, 500, { ok: false, error: String((err && err.message) || err) })
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: '/dsh-remote/local-list',
-      handler: async (req, res) => {
-        if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'method not allowed' })
-        try {
-          const cap = await localPickCapability()
-          if (!cap || cap.kind !== 'browse' || typeof cap.list !== 'function') return sendJson(res, 400, { ok: false, error: '当前目录选择器不是浏览后端，无法列出本机目录' })
-          const m = (req.url || '').match(/path=([^&]*)/)
-          const raw = m ? decodeURIComponent(m[1]) : ''
-          // No path → the browse backend lists the host home directory.
-          try {
-            const out = await Promise.resolve(cap.list(raw ? raw : undefined))
-            return sendJson(res, 200, { ok: true, ...out, drives: listLocalDrives() })
-          } catch (listErr) {
-            return sendJson(res, 400, { ok: false, error: String((listErr && listErr.message) || listErr), code: (listErr && listErr.code) || 'directory-unreadable' })
-          }
-        } catch (err) {
-          return sendJson(res, 500, { ok: false, error: String((err && err.message) || err) })
-        }
-      },
-    },
-    {
-      kind: 'exact',
-      path: '/dsh-remote/local-mkdir',
-      handler: async (req, res) => {
-        if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' })
-        try {
-          const cap = await localPickCapability()
-          if (!cap || cap.kind !== 'browse' || typeof cap.createDirectory !== 'function') return sendJson(res, 400, { ok: false, error: '当前目录选择器不是浏览后端，无法新建文件夹' })
-          const payload = JSON.parse((await readBody(req)) || '{}')
-          const p = String(payload.path || '')
-          const name = String(payload.name || '')
-          if (!p.trim() || !name.trim()) return sendJson(res, 400, { ok: false, error: 'path and name required' })
-          try {
-            const created = await Promise.resolve(cap.createDirectory(p, name))
-            return sendJson(res, 200, { ok: true, path: created })
-          } catch (mkErr) {
-            return sendJson(res, 400, { ok: false, error: String((mkErr && mkErr.message) || mkErr), code: (mkErr && mkErr.code) || 'directory-create-failed' })
-          }
-        } catch (err) {
-          return sendJson(res, 500, { ok: false, error: String((err && err.message) || err) })
+          return sendJson(res, 500, { ok: false, error: String(err?.message || err) })
         }
       },
     },

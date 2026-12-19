@@ -1,8 +1,10 @@
-# DSH 远程工作区 0.1.17
+# DSH 远程工作区 0.1.18
 
 适配 DSH **0.2.2-rc.5**。有目录映射时，DSH 工作区、会话初始目录和文件夹选择器使用真实的本地镜像路径。使用前请阅读[覆盖规则](#工作区全量传输)。
 
 例如本地 `D:\code\AXIOM` 映射到远程 `/home/user/sjr`，DSH 显示的工作目录是 `D:\code\AXIOM`。远程工具仍通过 SSH 在 `/home/user/sjr` 操作。本地选择器从映射目录打开。打开工作区不会自动全量传输。
+
+**本机选目录**　打开「添加工作区」后默认展示远程设置。点击「本机」直接调用系统文件夹选择器。Windows 没有指定起始目录时优先使用 DSH Desktop 的原生入口。有映射时通过 Windows PowerShell 调用系统的资源管理器式文件夹对话框（`IFileOpenDialog`），从本地镜像目录打开。取消不会切换工作区。系统选择器不可用时可手填绝对路径。远程服务器上的目录仍通过 SSH 浏览。
 
 基于 [flymysql/dsh-remote 0.8.80](https://github.com/flymysql/dsh-remote/tree/e851f93) 修改，保留 [MIT 许可证及上游版权声明](LICENSE)。
 
@@ -33,7 +35,7 @@ dsh plugin --profile desktop add 'file:./plugins/dsh-remote' --registry $Registr
 
 源码可以直接从 ZIP 解压使用。保留 `file:` 前缀，profile 安装器会安装插件的运行依赖。裸目录路径默认会创建 `link:`，此时依赖必须已经安装在源码目录里。
 
-**从旧版升级**时，`git pull` 只更新源码目录，通过 `file:` 安装到 profile 的副本需要重装。重新打开 DSH 后，在插件详情确认 `@wk4lt/dsh-remote` 为 `0.1.17`，远程会话顶部的主机标记菜单应显示「全量下载」和「全量上传」。
+**从旧版升级**时，`git pull` 只更新源码目录，通过 `file:` 安装到 profile 的副本需要重装。重新打开 DSH 后，在插件详情确认 `@wk4lt/dsh-remote` 为 `0.1.18`，远程会话顶部的主机标记菜单应显示「全量下载」和「全量上传」。
 
 插件随包提供裁剪后的 `ssh2@1.17.0`，不包含原生加速模块或安装构建脚本，无需批准 pnpm 构建脚本。加密使用 Node 内置 OpenSSL，Poly1305 使用上游 JavaScript/WebAssembly 实现；SSH/SFTP 功能完整，大批量传输可能略慢于原生加速版本。来源、裁剪内容和升级流程见 [vendor/ssh2/VENDOR.md](vendor/ssh2/VENDOR.md)。
 
@@ -96,7 +98,7 @@ Windows 本地无需安装 Python、Tar 或 rsync。远端助手随 SSH 命令�
 
 1. 遇到 `Failed to fetch`，先重新打开原会话的主机菜单查询任务。状态未知时先核对目标端文件，再决定是否重传。界面请求失败不能证明远端没写入。
 2. 若一直显示 SFTP，在远端执行 `python3 -I -c 'import gzip, tarfile, sys; print(sys.version)'`，确认版本和模块可用。检查账号是否只允许 SFTP，或登录脚本是否向标准输出打印欢迎消息。
-3. 旧版若出现 `transfer: not a regular file or directory: runtime/bin/python`，请确认插件详情中的版本已更新到 0.1.17。无需删除远程链接。
+3. 旧版若出现 `transfer: not a regular file or directory: runtime/bin/python`，请确认插件详情中的版本已更新到 0.1.18。无需删除远程链接。
 4. 若显示解包失败，检查当前文件的类型、目标目录写权限、剩余空间，以及 Windows 是否有同名文件被占用。快传开始后发生错误不会自动用 SFTP 再覆盖一遍。
 5. 日志和反馈请包含插件版本、DSH 版本、后端种类、方向、面板传输方式和失败阶段。请去掉密码、密钥和真实主机信息。
 

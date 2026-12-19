@@ -4,8 +4,8 @@
 // stored host-side and kept private). Plus a port-forward panel, the command
 // audit log view, quick workspace switching, and an ~/.ssh/config importer.
 //
-// A unified workspace directory picker fills ui-workspace's two directory-flow
-// holes (sidebar + conversation hero):
+// A unified workspace directory picker fills ui-workspace's three directory-flow
+// holes (sidebar, conversation hero and workspace picker):
 //   • 本机 tab → opens the NATIVE OS folder chooser (/dsh-remote/local-pick)
 //     and returns the picked local path (works with local workspaces).
 //   • 远程 tab → pick a machine (dropdown), list its directories over
@@ -100,7 +100,6 @@ window.__ModuleLoader__.load({
         'mapping.hostOutdated': '远程插件未返回映射目录，请更新插件并重启 DSH。',
         'mapping.saved': '使用已保存的目录映射',
         'mapping.check': '映射到已有本地目录',
-        'mapping.typeLocal': '请输入已有本地目录的绝对路径。',
         'mapping.noServers': '点击「添加新机器」添加服务器，也可以编辑并保存 SSH 配置中的主机。',
         'mapping.missingServer': '服务器已移除',
         'mapping.removeConfirm': '解除 {local} 的远端绑定？',
@@ -257,10 +256,8 @@ window.__ModuleLoader__.load({
         'picker.close': '关闭 ✕',
         'picker.tabLocal': '本机',
         'picker.tabRemote': '远程',
-        'picker.localIntro': '弹出系统文件夹对话框选择；不可用时用内置目录浏览，也可直接输入本机目录。',
         'picker.localPlaceholder': '本机目录，如 C:\\Users\\you\\project',
         'picker.useLocalPath': '选用此本地路径',
-        'picker.openSysPicker': '打开系统文件夹选择器',
         'picker.opening': '打开中…',
         'picker.remoteMachine': '远程机器:',
         'picker.mapping': '目录映射:',
@@ -278,9 +275,7 @@ window.__ModuleLoader__.load({
         'picker.savingMapping': '正在保存映射…',
         'picker.openingWorkspace': '正在打开远程工作区…',
         'picker.setupTimeout': '打开远程工作区超时，请检查 SSH 连接后重试。',
-        'picker.cancel': '取消',
         'confirm.title': '请确认',
-        'picker.selectDir': '选择工作目录',
         'picker.selected': '所选: {path}',
         'picker.driveRoot': '（驱动器根）',
         'picker.emptyDir': '（空目录）',
@@ -289,13 +284,10 @@ window.__ModuleLoader__.load({
         'picker.back': '回上一级 ▴',
         'picker.closeBtn': '关闭 ✕',
         'picker.newDir': '新建目录',
-        'picker.newFolder': '新建文件夹',
-        'picker.create': '新建',
         'picker.chooseThis': '选用此路径',
         'picker.enterDir': '进入 {name}',
         'picker.enterDrive': '进入驱动器 {name}',
         'picker.fileAt': '文件: {name}',
-        'picker.cancelled': '已取消选择',
         'picker.noSysPicker': '无法打开系统文件夹选择器，可直接在输入框填本地路径',
         'picker.timeout': '目录选择已超时，请重试或直接在输入框填本地路径',
         'picker.pickerBinNotFound': '未找到目录选择器程序',
@@ -305,12 +297,8 @@ window.__ModuleLoader__.load({
         'picker.invalidDirName': '请输入单个目录名，不能包含路径分隔符',
         'picker.mkdirParentRequired': '请先进入要创建子目录的远程目录',
         'picker.mkdirAlreadyExists': '同名文件或目录已存在',
-        'picker.noSubdir': '（没有子目录 — 可直接选用当前目录）',
-        'picker.truncated': '（条目过多已截断）',
         'picker.thisPc': '此电脑',
         'picker.chooseDrive': ' 选择驱动器',
-        'picker.homeBtn': '🏠',
-        'picker.goHome': '回家目录',
         'picker.hintKeys': 'Enter 确认 · Esc 关闭 · Ctrl/⌘+Enter 设为工作区',
         'explorer.refresh': '刷新',
         'explorer.newDir': '新建目录',
@@ -397,7 +385,6 @@ window.__ModuleLoader__.load({
         'mapping.hostOutdated': 'Update the Remote plugin and restart DSH to open the mapped directory.',
         'mapping.saved': 'Use a saved mapping',
         'mapping.check': 'Map to an existing local directory',
-        'mapping.typeLocal': 'Enter the absolute path of an existing local directory.',
         'mapping.noServers': 'Click Add machine to add a server, or edit and save a host from your SSH config.',
         'mapping.missingServer': 'Server removed',
         'mapping.removeConfirm': 'Unbind the remote target for {local}?',
@@ -546,10 +533,8 @@ window.__ModuleLoader__.load({
         'picker.close': 'Close ✕',
         'picker.tabLocal': 'Local',
         'picker.tabRemote': 'Remote',
-        'picker.localIntro': 'Opens the system folder dialog; when unavailable, uses the built-in directory browser. You can also type a local path directly.',
         'picker.localPlaceholder': 'Local directory, e.g. C:\\Users\\you\\project',
         'picker.useLocalPath': 'Use this local path',
-        'picker.openSysPicker': 'Open system folder picker',
         'picker.opening': 'Opening…',
         'picker.remoteMachine': 'Remote machine:',
         'picker.mapping': 'Mapping:',
@@ -567,9 +552,7 @@ window.__ModuleLoader__.load({
         'picker.savingMapping': 'Saving mapping…',
         'picker.openingWorkspace': 'Opening remote workspace…',
         'picker.setupTimeout': 'Opening the remote workspace timed out. Check the SSH connection and try again.',
-        'picker.cancel': 'Cancel',
         'confirm.title': 'Please confirm',
-        'picker.selectDir': 'Select working directory',
         'picker.selected': 'Selected: {path}',
         'picker.driveRoot': ' (drive root)',
         'picker.emptyDir': ' (empty directory)',
@@ -578,13 +561,10 @@ window.__ModuleLoader__.load({
         'picker.back': 'Back ▴',
         'picker.closeBtn': 'Close ✕',
         'picker.newDir': 'New directory',
-        'picker.newFolder': 'New folder',
-        'picker.create': 'Create',
         'picker.chooseThis': 'Use this path',
         'picker.enterDir': 'Enter {name}',
         'picker.enterDrive': 'Enter drive {name}',
         'picker.fileAt': 'File: {name}',
-        'picker.cancelled': 'Selection cancelled',
         'picker.noSysPicker': 'Cannot open the system folder picker — you can type a local path in the input box',
         'picker.timeout': 'Directory selection timed out — retry or type a local path directly',
         'picker.pickerBinNotFound': 'Directory picker program not found',
@@ -594,12 +574,8 @@ window.__ModuleLoader__.load({
         'picker.invalidDirName': 'Enter a single directory name without path separators',
         'picker.mkdirParentRequired': 'Open a remote directory before creating a subdirectory',
         'picker.mkdirAlreadyExists': 'A file or directory with that name already exists',
-        'picker.noSubdir': ' (no subdirectories — you can use the current directory)',
-        'picker.truncated': ' (too many entries, truncated)',
         'picker.thisPc': 'This PC',
         'picker.chooseDrive': ' choose a drive',
-        'picker.homeBtn': '🏠',
-        'picker.goHome': 'Go to home',
         'picker.hintKeys': 'Enter confirms · Esc closes · Ctrl/⌘+Enter sets workspace',
         'explorer.refresh': 'Refresh',
         'explorer.newDir': 'New directory',
@@ -1099,10 +1075,17 @@ window.__ModuleLoader__.load({
       }, h('h3', null, title), contents)))
     }
 
-    function pickLocalFolder(initial) {
+    async function pickLocalFolder(initial) {
       const rows = SESSIONS?.list?.getSnapshot?.()?.byId || {}
       const active = Object.values(rows).find(row => row.retainedBy?.mainView)
-      return api('POST', '/dsh-remote/local-pick', { initial, sessionId: active?.id })
+      const desktop = window.__DSH_DIRECTORY_PICKER__
+      const result = await api('POST', '/dsh-remote/local-pick', {
+        initial, sessionId: active?.id, desktop: typeof desktop?.pick === 'function',
+      })
+      if (result.via === 'desktop') return desktop.pick()
+      if (result.cancelled) return null
+      if (!result.path) throw new Error(tr('picker.noSysPicker'))
+      return result.path
     }
 
     function LocalMappingDirectory({ value, onChange, onError, disabled }) {
@@ -1110,9 +1093,8 @@ window.__ModuleLoader__.load({
       const pick = async () => {
         setPicking(true)
         try {
-          const result = await pickLocalFolder(value)
-          if (result.path) onChange(String(result.path))
-          else if (!result.cancelled || result.browse) onError(tr('mapping.typeLocal'))
+          const folder = await pickLocalFolder(value)
+          if (folder) onChange(folder)
         } catch (error) {
           onError(error.message)
         } finally {
@@ -1588,7 +1570,8 @@ window.__ModuleLoader__.load({
       const [setupPhase, setSetupPhase] = React.useState('')
       const mappingBusy = !!setupPhase
       const mappingConfirm = useConfirm(true)
-      const [tab, setTab] = React.useState('local')
+      const [tab, setTab] = React.useState('remote')
+      const [manualPath, setManualPath] = React.useState('')
       const [machineList, setMachineList] = React.useState({ machines: [], loading: true, error: '' })
       const { machines, loading: machinesLoading, error: machinesError } = machineList
       const [machineId, setMachineId] = React.useState('')
@@ -1604,15 +1587,10 @@ window.__ModuleLoader__.load({
       const [levels, setLevels] = React.useState(null)
       const [popOpen, setPopOpen] = React.useState(false)
       const [win, setWin] = React.useState(false) // remote platform: windows = Git-Bash host
-      // 本机浏览浮层（browse 后端）：{ path, home, crumbs, entries, truncated }。
-      const [localPop, setLocalPop] = React.useState(null)
-      const [newDirName, setNewDirName] = React.useState('')
       const [mkdirPrompt, setMkdirPrompt] = React.useState(false)
       const pickerSessionRef = React.useRef(null)
       const levelsSeqRef = React.useRef(0)
-      // The picker and local browser each guard their own backdrop presses.
       const backdrop = useBackdropGuard()
-      const localBackdrop = useBackdropGuard()
       const postedCurrentRef = React.useRef('')
       const currentPromiseRef = React.useRef(null)
       React.useEffect(() => { if (open) ensureChromeCss() }, [open])
@@ -1719,7 +1697,7 @@ window.__ModuleLoader__.load({
             if (pickerSessionRef.current === session) setSavedMappings(result.mappings || [])
           }).catch(() => {})
         }
-        setLocalPop(null); setNewDirName(''); setMkdirPrompt(false); setPopOpen(false)
+        setTab('remote'); setManualPath(''); setMkdirPrompt(false); setPopOpen(false)
         postedCurrentRef.current = ''
         api('GET', '/dsh-remote/machines').then(registry => {
           if (pickerSessionRef.current !== session) return
@@ -1738,67 +1716,34 @@ window.__ModuleLoader__.load({
         }
       }, [open])
 
-      // 本机目录浏览（browse 后端兜底）：列出 path 的子目录；path 为空 → 宿主家目录。
-      const loadLocal = (p) => {
-        setLoading(true); setErr('')
-        api('GET', '/dsh-remote/local-list' + (p ? '?path=' + encodeURIComponent(p) : ''))
-          .then((r) => setLocalPop({ path: (r && r.path) || p || '', home: (r && r.home) || '', crumbs: (r && r.crumbs) || [], entries: (r && r.entries) || [], truncated: !!(r && r.truncated), drives: (r && r.drives) || [] }))
-          .catch((e) => setErr(String((e && e.message) || e)))
-          .finally(() => setLoading(false))
-      }
-
-      const commitLocal = async folder => {
+      // One native chooser per click. A late answer must not adopt a folder
+      // after the workspace picker was dismissed or reopened.
+      const chooseLocal = async (manual = '') => {
         const session = pickerSessionRef.current
-        if (!session || session.opening || busy || !folder.trim()) return
+        if (!session || session.opening || busy || mappingBusy) return
         session.opening = true
+        closeBrowser()
+        setTab('local'); setLoading(true); setErr('')
         try {
+          const folder = manual || await pickLocalFolder('')
+          if (session !== pickerSessionRef.current) return
+          if (!folder) { setTab('remote'); return }
           const { local } = await api('POST', '/dsh-remote/mappings', { action: 'open-local', localPath: folder })
           if (session !== pickerSessionRef.current) return
           void refreshMirrors()
           onPicked(local)
         } catch (error) {
-          if (session === pickerSessionRef.current) setErr(error.message)
-        } finally { session.opening = false }
+          if (session === pickerSessionRef.current) setErr(error.message || tr('picker.noSysPicker'))
+        } finally {
+          session.opening = false
+          if (session === pickerSessionRef.current) setLoading(false)
+        }
       }
 
-      const chooseLocal = () => {
-        setLoading(true); setErr('')
-        pickLocalFolder(path.trim())
-          .then((r) => {
-            if (r && r.path) { setLoading(false); commitLocal(String(r.path)) }
-            // browse 后端（DSH Desktop / 无显示的远程宿主）：没有 OS 对话框可开
-            // → 打开内置本机目录浏览器。
-            else if (r && r.kind === 'browse') loadLocal(r.initial || '')
-            else if (r && r.cancelled) { setLoading(false); setErr(tr('picker.cancelled')) }
-            else { setLoading(false); setErr((r && r.error) || tr('picker.noSysPicker')) }
-          })
-          .catch((e) => { setLoading(false); setErr(String((e && e.message) || e) + tr('picker.typePath')) })
-      }
-
-      // 在浮层当前目录下新建文件夹（browse 后端 createDirectory），成功后刷新列表。
-      const mkdirLocal = () => {
-        const cur = localPop
-        const name = newDirName.trim()
-        if (!cur || !cur.path || !name || loading) return
-        setLoading(true); setErr('')
-        api('POST', '/dsh-remote/local-mkdir', { path: cur.path, name })
-          .then(() => { setNewDirName(''); loadLocal(cur.path) })
-          .catch((e) => { setErr(String((e && e.message) || e)); setLoading(false) })
-      }
-
-      // 选用浮层中的本机目录：回填输入框（不直接提交），复核后再点「选用此本地路径」。
-      const acceptLocalPick = (p) => {
-        setPath(String(p || ''))
-        setErr('')
-        setLocalPop(null)
-      }
-
-      const switchTab = (t) => {
-        if (mappingBusy) return
-        closeBrowser()
-        setTab(t); setErr(''); setMapLocal(null); setMappedPath(null)
-        // each tab keeps its own path — never leak the other tab's selection
-        setPath('')
+      const switchTab = t => {
+        if (busy || mappingBusy || pickerSessionRef.current?.opening) return
+        if (t === 'local') return chooseLocal()
+        setTab('remote'); setErr('')
       }
 
       // Parent path of a display-form remote path (client-side, both separators).
@@ -1944,64 +1889,6 @@ window.__ModuleLoader__.load({
         return React.createElement('span', null, out)
       }
 
-      // 本机目录浏览浮层（browse 后端）：进入子目录 / 面包屑跳转 / 回家目录 /
-      // 新建文件夹 / 选用回填。与远程浏览弹层同一套交互。
-      function renderLocalPopup() {
-        const cur = localPop
-        if (!cur) return null
-        const crumbs = cur.crumbs || []
-        const parent = crumbs.length >= 2 ? crumbs[crumbs.length - 2].path : null
-        return React.createElement('div', {
-          style: { position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 },
-          onMouseDown: localBackdrop.onMouseDown,
-          onClick: (e) => { if (localBackdrop.onClick(e)) setLocalPop(null) },
-        },
-          React.createElement('div', { style: { background: v('--dsw-alias-bg-overlay', '#1e1e1e'), border: '1px solid ' + T.borderStrong, borderRadius: 10, boxShadow: '0 10px 40px rgba(0,0,0,0.5)', width: 'min(560px, 94vw)', minWidth: 320, display: 'flex', flexDirection: 'column', maxHeight: 'min(460px, 84vh)', overflow: 'hidden' }, onClick: (e) => e.stopPropagation() },
-            React.createElement('div', { style: { display: 'flex', gap: 6, alignItems: 'center', padding: '8px 12px', borderBottom: '1px solid ' + T.border } },
-              React.createElement('button', { style: { ...buttonS, padding: '3px 10px' }, onClick: () => parent && loadLocal(parent), disabled: !parent || loading, title: parent || '' }, tr('picker.back')),
-              cur.home ? React.createElement('button', { style: { ...buttonS, padding: '3px 8px' }, onClick: () => loadLocal(cur.home), disabled: loading, title: tr('picker.goHome') }, tr('picker.homeBtn')) : null,
-              React.createElement('div', { style: { fontSize: 11, opacity: 0.75, fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 } }, localCrumbs(cur)),
-              React.createElement('button', { style: { ...buttonS, padding: '3px 10px' }, onClick: () => setLocalPop(null) }, tr('picker.closeBtn')),
-            ),
-            // 盘符切换行（Windows 无统一根目录，browse 面包屑到不了其他盘）。
-            (cur.drives && cur.drives.length > 1) ? React.createElement('div', { style: { display: 'flex', gap: 4, flexWrap: 'wrap', padding: '6px 12px', borderBottom: '1px solid ' + T.border } },
-              cur.drives.map((d) => {
-                const active = String(cur.path).toUpperCase().startsWith(String(d.name).toUpperCase())
-                return React.createElement('button', {
-                  key: d.path,
-                  onClick: () => loadLocal(d.path),
-                  disabled: loading,
-                  title: d.path,
-                  style: { ...buttonS, padding: '2px 8px', fontSize: 11, fontFamily: 'monospace', fontWeight: active ? 700 : 400, color: active ? T.ok : T.label },
-                }, d.name)
-              }),
-            ) : null,
-            React.createElement('div', { style: { overflowY: 'auto', overflowX: 'hidden' } },
-              loading ? React.createElement('div', { style: { opacity: 0.7, padding: 12 } }, tr('picker.loading'))
-                : (cur.entries.length ? cur.entries.slice(0, 400).map((it, i) => React.createElement('div', {
-                    key: it.path || i, title: tr('picker.enterDir', { name: it.name }),
-                    onClick: () => loadLocal(it.path),
-                    className: 'dsh-rw-list-item',
-                    style: { padding: '7px 12px', cursor: 'pointer', color: T.label, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, borderBottom: '1px solid ' + T.border },
-                  },
-                    // Same folder glyph as everywhere else when the host ships
-                    // FileTypeIcon; the emoji stays as the no-primitive fallback.
-                    React.createElement('span', { style: { display: 'inline-flex', flexShrink: 0 } }, HostFileTypeIcon ? React.createElement(HostFileTypeIcon, { kind: 'folder', size: 14 }) : '📁'),
-                    React.createElement('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, it.name),
-                  )) : React.createElement('div', { style: { opacity: 0.6, padding: 12 } }, tr('picker.noSubdir'))),
-              cur.truncated ? React.createElement('div', { style: { opacity: 0.6, padding: '6px 12px', fontSize: 11 } }, tr('picker.truncated')) : null,
-            ),
-            err ? React.createElement('div', { style: { color: T.danger, fontSize: 12, padding: '4px 12px' } }, err) : null,
-            React.createElement('div', { style: { display: 'flex', gap: 6, alignItems: 'center', padding: '8px 12px', borderTop: '1px solid ' + T.border } },
-              React.createElement('input', { className: 'dsh-rw-input', value: newDirName, onChange: (e) => setNewDirName(e.target.value), onKeyDown: (e) => { if (e.key === 'Enter') mkdirLocal() }, placeholder: tr('picker.newFolder'), style: { ...inputS, width: 110, flex: '0 0 auto', padding: '4px 8px', fontSize: 12 } }),
-              React.createElement('button', { type: 'button', className: 'dsh-rw-btn', style: { ...buttonS, padding: '4px 10px', whiteSpace: 'nowrap' }, onClick: mkdirLocal, disabled: loading || !newDirName.trim() || !cur.path }, tr('picker.create')),
-              React.createElement('span', { style: { fontSize: 11, opacity: 0.75, fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 } }, tr('picker.selected', { path: cur.path })),
-              React.createElement('button', { type: 'button', className: 'dsh-rw-btn dsh-rw-primary', style: { ...primaryBtnS, whiteSpace: 'nowrap' }, onClick: () => acceptLocalPick(cur.path) }, tr('picker.chooseThis')),
-            ),
-          ),
-        )
-      }
-
       function renderDirPopup() {
         if (!levels || !levels.length) {
           return React.createElement('div', { style: { opacity: 0.6, fontSize: 12 } }, (loading ? tr('picker.loading') : tr('picker.readingRoot')))
@@ -2050,14 +1937,14 @@ window.__ModuleLoader__.load({
             }
             if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
               e.preventDefault()
-              if (tab === 'local' && path.trim()) commitLocal(path)
+              if (tab === 'local' && manualPath.trim()) chooseLocal(manualPath.trim())
               else if (tab === 'remote' && !popOpen && path.trim()) commitPath(path)
             }
           }
           document.addEventListener('keydown', onKey)
           return () => document.removeEventListener('keydown', onKey)
         } catch { return undefined }
-      }, [open, busy, tab, path, machineId, popOpen, mkdirPrompt, savedMappings, mapLocal, mappedPath, mappingBusy, mappingConfirm.node])
+      }, [open, busy, tab, path, manualPath, machineId, popOpen, mkdirPrompt, savedMappings, mapLocal, mappedPath, mappingBusy, mappingConfirm.node])
 
       if (!open) return null
       const machinePlaceholder = machinesLoading ? tr('picker.loading')
@@ -2097,16 +1984,17 @@ window.__ModuleLoader__.load({
               tabBtn('local', tr('picker.tabLocal')),
               tabBtn('remote', tr('picker.tabRemote'))),
         tab === 'local'
-          ? React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
-              React.createElement('div', { style: { fontSize: 12, opacity: 0.8, lineHeight: 1.5 } }, tr('picker.localIntro')),
-              React.createElement('div', { style: { display: 'flex', gap: 6 } },
-                React.createElement('input', { className: 'dsh-rw-input', value: path, onChange: (e) => setPath(e.target.value), onKeyDown: (e) => { if (e.key === 'Enter' && path.trim()) { e.preventDefault(); commitLocal(path) } }, placeholder: tr('picker.localPlaceholder'), style: inputS }),
-                React.createElement('button', { type: 'button', className: 'dsh-rw-btn dsh-rw-primary', style: primaryBtnS, onClick: () => (path.trim() ? commitLocal(path) : undefined), disabled: !path.trim() }, tr('picker.useLocalPath')),
-              ),
-              React.createElement('button', { type: 'button', className: 'dsh-rw-btn', style: { ...buttonS, alignSelf: 'flex-start' }, onClick: chooseLocal, disabled: loading }, loading ? tr('picker.opening') : tr('picker.openSysPicker')),
-              err ? React.createElement('div', { style: { color: T.danger, fontSize: 12 } }, err) : null,
-              localPop ? renderLocalPopup() : null,
-            )
+          ? !err ? h('div', { role: 'status', style: { fontSize: 13 } }, tr('picker.opening'))
+            : h('form', {
+                style: { display: 'flex', flexDirection: 'column', gap: 8 },
+                onSubmit: e => { e.preventDefault(); if (manualPath.trim()) chooseLocal(manualPath.trim()) },
+              },
+              h('div', { role: 'alert', style: { color: T.danger, fontSize: 12 } }, err),
+              h('div', { style: { display: 'flex', gap: 6 } },
+                h('input', { className: 'dsh-rw-input', value: manualPath, onChange: e => setManualPath(e.target.value),
+                  placeholder: tr('picker.localPlaceholder'), 'aria-label': tr('mapping.local'), style: { ...inputS, minWidth: 0 } }),
+                h('button', { type: 'submit', className: 'dsh-rw-btn dsh-rw-primary', style: primaryBtnS, disabled: !manualPath.trim() || loading }, tr('picker.useLocalPath')),
+                h('button', { type: 'button', className: 'dsh-rw-btn', style: buttonS, onClick: () => chooseLocal(), disabled: loading }, tr('picker.browse'))))
           : React.createElement('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, minHeight: 0, overflowY: 'auto' } },
               h('div', { style: { display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', gap: '8px 6px', alignItems: 'center' } },
                 pickerSelect(tr('picker.remoteMachine'), {
@@ -2158,8 +2046,7 @@ window.__ModuleLoader__.load({
                 React.createElement('button', { type: 'button', className: 'dsh-rw-btn dsh-rw-primary', style: primaryBtnS, onClick: () => commitPath(path), disabled: busy || mappingBusy || !machineId || !path.trim() || (mapLocal && !mappedPath.trim()) }, tr(setupPhase || (busy ? 'picker.openingWorkspace' : 'picker.setRemoteWs'))),
               ),
             ),
-        React.createElement('div', { style: { fontSize: 11, opacity: 0.55, paddingTop: 8 } }, tr('picker.hintKeys')),
-        (tab === 'local') ? React.createElement('div', { style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } }, React.createElement('button', { type: 'button', className: 'dsh-rw-btn', style: buttonS, onClick: onCancel }, tr('picker.cancel'))) : null,
+        tab === 'remote' ? h('div', { style: { fontSize: 11, opacity: 0.55, paddingTop: 8 } }, tr('picker.hintKeys')) : null,
         mappingConfirm.node,
         mkdirPrompt ? React.createElement(PromptDialog, {
           title: tr('picker.newDirName', { path: mkdirPrompt.base }),

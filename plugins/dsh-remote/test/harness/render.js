@@ -74,6 +74,7 @@ export function mountClient(opts = {}) {
       // MISSING here — a latent crash for any effect that reached it.
       setTimeout: timers.setTimeout,
       clearTimeout: timers.clearTimeout,
+      __DSH_DIRECTORY_PICKER__: opts.desktopPicker,
       __ModuleLoader__: { load: (m) => { loaded = m } },
     },
     document: {
