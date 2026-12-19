@@ -1,3 +1,4 @@
+import { decodeFlow, instructions } from './workflow.js'
 import { skillInfo } from './native-skills.js'
 import { assert } from './cache.js'
 
@@ -12,6 +13,7 @@ function plan(snapshot, ids, excluded = []) {
   )
   const by = (t) => ids.map((i) => db.get(i)).filter((a) => a.type === t)
   assert(by('Agent').length <= 1, '最多选择一位专家')
+  assert(by('Workflow').length <= 1, '最多选择一个流程')
   const agent = by('Agent')[0]
   const merge = (key, t, base = []) =>
     [...new Set([...base, ...(agent?.[key] || []), ...by(t).map((a) => a.id)])].map((i) => {
@@ -24,7 +26,7 @@ function plan(snapshot, ids, excluded = []) {
   const defaults = auto.filter((id) => !excluded.includes(id))
   const contexts = merge('contexts', 'Context', defaults),
     skills = merge('skills', 'Skill')
-  return { agent, skills, contexts, defaults }
+  return { agent, skills, contexts, defaults, flow: by('Workflow')[0] }
 }
 function compose(selection, ids) {
   const { agent, skills, contexts } = selection
@@ -63,8 +65,9 @@ function* resolve(manifest, ids, excluded, restoring = false) {
   // on disk, but do not load its instructions or start work during restore.
   const legacy = restoring && db.assets.some((a) => a.type === 'Workflow' && ids.includes(a.id))
   if (legacy) ids = []
-  db.assets = db.assets.filter((a) => ['Agent', 'Context', 'Skill'].includes(a.type))
+  db.assets = db.assets.filter((a) => ['Agent', 'Context', 'Skill', 'Workflow'].includes(a.type))
   const selected = plan(db, ids, excluded)
+  if (selected.flow) decodeFlow(selected.flow, yield [selected.flow.body, selected.flow.name])
   for (const a of selected.skills) a.skill = skillInfo(a)
   for (const a of [selected.agent, ...selected.contexts].filter(Boolean)) {
     const { content } = JSON.parse(yield [a.body, a.name])
@@ -79,7 +82,7 @@ function* resolve(manifest, ids, excluded, restoring = false) {
   }
 }
 export function restore(cache, s) {
-  const gen = resolve(s.manifest, s.ids, s.excluded, true)
+  const gen = resolve(s.manifest, s.ids, s.excluded, !s.runId)
   let it = gen.next()
   while (!it.done) {
     const b = cache.bytes(s.scope, it.value[0])
@@ -100,13 +103,16 @@ export async function prepare(cache, s) {
   }
   return { ...it.value, ...s, refs }
 }
-export function inspect(d) {
+export function inspect(d, progress) {
   return {
     project: d.manifest.name,
     revision: d.manifest.revision,
     ids: d.ids,
     blocks: d.blocks,
     section: d.section,
+    workflow: ['completed', 'detached'].includes(progress?.state)
+      ? ''
+      : instructions(d.flow, progress?.state === 'ready' ? undefined : progress?.steps.map((s) => s.status)),
     knowledge: d.knowledge,
   }
 }

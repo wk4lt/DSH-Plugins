@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { flowView } from './workflow.js'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { settings } from './settings.js'
@@ -40,6 +42,7 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
       ids: saved?.ids || [],
       excluded: saved?.excluded || [],
       original: saved?.original,
+      runId: saved?.runId,
       key: scope + sid + version,
       workspace: cwd ? 'workspace' + hash(cwd) : null,
       initial: !saved,
@@ -52,6 +55,7 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
     if (
       d?.cfg === s.cfg &&
       d.key === s.key &&
+      d.runId === s.runId &&
       JSON.stringify([s.ids, s.excluded]) === JSON.stringify([d.ids, d.excluded])
     )
       return d
@@ -77,6 +81,35 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
     return d
   }
   const { checks, skills } = registerPrompts(ctx, cache, active, debug)
+  // rc.5 caches the slash menu separately from the host registry. Its only
+  // session-level refresh signal is the current preset announcement. Emit
+  // after publishing the binding, without selecting a preset or logging a
+  // session event. All connected clients then refetch through skills/list.
+  function refreshMenu(agent) {
+    const preset = ctx.agentPresets.composedPreset(agent.ctx)
+    if (preset) ctx.emit('agent-preset/selected', agent.id, preset)
+  }
+  const menuEntries = (d) =>
+    (d?.skills || []).map((a) => a.skill).filter((skill) => skill.invocation.userInvocable)
+  const menuKey = (d) => JSON.stringify(menuEntries(d))
+
+  // A cold skills/list uses the preset scope, without an agent identity.
+  // Drop that snapshot once the restored conversation has a live agent.
+  ctx.on('agent/created', ({ agent, source }) => {
+    if (source !== 'resume' || agent.session.header.parentSession) return
+    const cfg = getConfig()
+    if (cfg && session(agent, cfg).ids.length) refreshMenu(agent)
+  })
+
+  function connectionChanged(previous) {
+    skills.invalidate()
+    const next = getConfig()
+    if (previous?.url === next?.url && previous?.token === next?.token) return
+    for (const agent of ctx.agents.list()) {
+      if (agent.session.header.parentSession) continue
+      if (bindings.get(agent)?.skills?.length || (next && session(agent, next).ids.length)) refreshMenu(agent)
+    }
+  }
   async function inherit(s, body, check) {
     const { parent, cfg } = s
     const previous = ctx.agents.get(body.source)
@@ -145,13 +178,21 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
       check()
       await skills.validate(parent, d, true)
       check()
+      const old = state(s)
+      next.runId = d?.flow ? (old?.flow?.id === d.flow.id && s.runId ? s.runId : randomUUID()) : undefined
+      if (d) d.runId = next.runId
       await role.commit(
         parent,
-        state(s),
+        old,
         d,
         () => {
           next.original = d?.original
-          cache.bind(scope, sid, { manifest, offline, ids, excluded, original: next.original }, d?.refs || [])
+          cache.bind(
+            scope,
+            sid,
+            { manifest, offline, ids, excluded, runId: next.runId, original: next.original },
+            d?.refs || [],
+          )
         },
         check,
       )
@@ -165,6 +206,7 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
       }
       bindings.set(parent, d)
       skills.invalidate()
+      if (menuKey(old) !== menuKey(d)) refreshMenu(parent)
       return next
     } finally {
       changes.delete(scope + sid)
@@ -177,7 +219,7 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
     const { action, sessionId } = body
     assert(
       ['view', 'select', 'project', 'inherit', 'list', 'debug', 'prune', 'remember'].includes(action),
-      '此版本仅支持 Agent、Skill 和 Context',
+      '不支持的 Studio 操作',
     )
     const parent = ctx.agents.get(sessionId)
     assert(parent && !parent.session.header.parentSession, '当前会话尚未就绪')
@@ -232,6 +274,7 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
         tools = undefined
       }
     }
+    const flow = flowView(cache, d)
     const meta = s.manifest
     return {
       warning: d?.legacy ? '旧版专家或流程未自动继承，原记录保留。请在新会话中选择专家。' : warning,
@@ -242,11 +285,13 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
       offline,
       remember: !!(workspace && meta && cache.get(scope, workspace) === meta.id),
       canRemember: !!workspace,
+      flow,
       assets: d?.assets || [],
       excluded: s.excluded,
       required: [...(d?.agent?.contexts || []), ...(d?.agent?.skills || [])],
       preset: role.describe(parent, d),
       skillNames: (d?.skills || []).map((a) => a.skill.name),
+      slashNames: menuEntries(d).map((skill) => skill.name),
       promptCheck: d?.agent ? checks.get(d) : undefined,
       sources: Object.fromEntries((d?.blocks || []).map((b) => [b.id, b.source])),
       ids: s.ids,
@@ -256,14 +301,14 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
       linked: [...(d?.contexts || []), ...(d?.skills || [])].map((a) => a.id),
       debug: trace
         ? {
-            preview: d ? inspect(d) : null,
+            preview: d ? inspect(d, flow) : null,
             actual: trace.actual,
             cache: cache.stats(scope, meta?.id),
           }
         : undefined,
     }
   }
-  return { handle, debug, changes, invalidate: skills.invalidate }
+  return { handle, debug, changes, connectionChanged }
 }
 export async function apply(ctx) {
   const sources = await registerStudio(ctx)
@@ -277,8 +322,9 @@ export async function apply(ctx) {
         assert(!api.changes.size, '请先等待当前任务完成')
         api.debug.clear()
       }
+      const previous = config.current()
       const response = await config.handle(body)
-      if (body.action === 'save') api.invalidate()
+      if (body.action === 'save') api.connectionChanged(previous)
       return response
     }
     return api.handle(body)

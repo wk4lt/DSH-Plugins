@@ -83,10 +83,14 @@ function runtime(env) {
       },
     ]),
   )
-  const prompts = {}
+  const prompts = {},
+    notifications = []
   let provider
   const ctx = {
     on() {},
+    emit(...args) {
+      notifications.push(args)
+    },
     agents: { get: (id) => parents.get(id), turnBoundaryOf: () => ({ lastTurn: 0 }) },
     agentPresets: {
       composedPreset: (c) => c.preset,
@@ -106,7 +110,7 @@ function runtime(env) {
         prompts.section = { text }
       },
       context: (c) => {
-        prompts.context = c
+        prompts[c.name.endsWith('workflow') ? 'workflow' : 'context'] = c
       },
     },
     skills: {
@@ -118,7 +122,14 @@ function runtime(env) {
     tools: {
       register() {},
       get: () => true,
-      resolve: async () => ({ view: () => new Map([['skill', {}]]), dispose() {} }),
+      resolve: async () => ({
+        view: () =>
+          new Map([
+            ['skill', {}],
+            ['todo_write', {}],
+          ]),
+        dispose() {},
+      }),
     },
   }
   const api = studio(ctx, env.cache, () => env.cfg, new Map([['standard', '[]']]))
@@ -136,7 +147,7 @@ function runtime(env) {
       ...fields,
     })
   const select = async (ids, id = 'A') => op('select', id, { version: (await op('view', id)).version, ids })
-  return { parents, prompts, op, select, read, provider }
+  return { parents, prompts, op, select, read, provider, notifications }
 }
 test('parallel sessions share files, keep separate choices and pin old versions offline', async (t) => {
   const e = await setup(t),
@@ -158,7 +169,7 @@ test('parallel sessions share files, keep separate choices and pin old versions 
   assert.deepEqual((await op('view', 'B')).skillNames, ['criteria'])
   assert.equal(await r.provider.get((await r.provider.list({ scope: a }))[0], { scope: b }), undefined)
   await assert.rejects(select(['req', 'qa']))
-  await assert.rejects(select(['standard', 'review']))
+  await assert.rejects(select(['standard', 'design']))
   assert.equal(e.objects.length, 3)
   await Promise.all([r.read('A'), r.read('A')])
   assert.equal(e.objects.length, 4)
@@ -253,4 +264,40 @@ test('a pinned session can lazily fetch the entry and attachment after deleting 
   assert.equal(del.status, 200)
   assert.match(await r.read('A'), /审查步骤/)
   assert.deepEqual(await e.cache.object(e.cfg, e.project, f, f.path), skill.files.get(f.path))
+})
+
+test('selected workflow survives offline restore and only its own body is fetched', async (t) => {
+  const e = await setup(t),
+    r = runtime(e)
+  await e.published(1)
+  await r.op('project', 'A', { project: e.project })
+  const count = e.objects.length
+  const selected = await r.select(['standard', 'review'])
+  assert.equal(selected.flow.steps.length, 4)
+  assert.equal(e.objects.length, count + 1)
+  assert.deepEqual(selected.skillNames, ['cpp-code-review'])
+  await e.stop()
+  const restored = runtime(e)
+  const view = await restored.op('debug', 'A', { enabled: true })
+  assert.deepEqual(view.ids, selected.ids)
+  assert.deepEqual(view.flow, selected.flow)
+  assert.match(view.debug.preview.workflow, /requirements.md/)
+  assert.equal(restored.prompts.workflow.text({ agent: restored.parents.get('A') }), '')
+})
+
+test('committed selections refresh only the affected slash menu, including expert dependencies', async (t) => {
+  const e = await setup(t),
+    r = runtime(e)
+  await e.published(1)
+  await r.op('project', 'A', { project: e.project })
+  await r.select(['review'])
+  await r.select(['review', 'device'])
+  await assert.rejects(r.select(['missing']))
+  assert.deepEqual(r.notifications, [['agent-preset/selected', 'A', 'standard']])
+  const chosen = await r.select(['req'])
+  assert.deepEqual(chosen.slashNames, ['criteria'])
+  assert.deepEqual(r.notifications.at(-1), ['agent-preset/selected', 'A', 'dsh-studio'])
+  await r.op('project', 'A', { project: '' })
+  assert.deepEqual(r.notifications.at(-1), ['agent-preset/selected', 'A', 'standard'])
+  assert.equal(r.notifications.length, 3)
 })

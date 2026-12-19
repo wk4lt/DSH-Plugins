@@ -3,16 +3,18 @@ import { inspect } from './context.js'
 import { registerSkills } from './native-skills.js'
 import { personaTemplate, personaVariable } from './presets.js'
 
-// Only the persona value and Context are exposed to systemPrompt.
+import { registerFlow } from './workflow.js'
 // DSH owns skill catalog assembly, loading and invocation.
 export function registerPrompts(ctx, cache, active, debug) {
+  const flow = registerFlow(ctx, cache, active, debug)
   const checks = new WeakMap()
   function record(d, agent, path, text, offset) {
     const actual = debug.get(d.key)?.actual
-    if (actual?.agentId === agent.id) actual.reads = [{ path, text, offset }, ...actual.reads].slice(0, 4)
+    if (actual && actual.agentId === agent.id)
+      actual.reads = [{ path, text, offset }, ...actual.reads].slice(0, 4)
   }
   const skills = registerSkills(ctx, cache, active, record)
-  // Record only plugin-owned text returned by DSH's two assembly callbacks.
+  // Record only plugin-owned text returned by DSH assembly callbacks.
   function emit(agent, channel) {
     const d = active(agent)
     if (!d) return ''
@@ -25,6 +27,7 @@ export function registerPrompts(ctx, cache, active, debug) {
           at: Date.now(),
           section: '',
           knowledge: '',
+          workflow: '',
           agentId: agent.id,
           reads: previous?.reads || [],
         }
@@ -38,6 +41,7 @@ export function registerPrompts(ctx, cache, active, debug) {
     const a = context.agent
     if (!a || a.session.header.parentSession) return result
     const d = active(a)
+    flow.assemble(a, d, result, context)
     await skills.validate(a, d)
     if (d?.agent) {
       const prefix = 'deployment:persona-prefix'
@@ -83,17 +87,19 @@ export function registerPrompts(ctx, cache, active, debug) {
     interpolate: false,
     text: ({ agent }) => emit(agent, 'knowledge'),
   })
-  ctx.on('agent/pre-step', async ({ agent, turn, step }, next) => {
+  ctx.on('agent/pre-step', async ({ agent, turn, step, signal }, next) => {
     if (debug.size) {
       const d = active(agent)
       const actual = d && debug.get(d.key)?.actual
-      if (actual?.agentId === agent.id) {
+      if (actual && actual.agentId === agent.id) {
         if (step === 1) actual.reads = []
         actual.turn = turn
         actual.modelStep = step
       }
     }
-    return next()
+    const decision = await next()
+    if (step === 1) flow.start(agent, decision, signal)
+    return decision
   })
   return { skills, checks }
 }

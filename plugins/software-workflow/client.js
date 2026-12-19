@@ -201,6 +201,7 @@ window.__ModuleLoader__.load({
               ),
               ...[
                 ['原生角色 · persona', d.section],
+                ['工作流 · context', d.workflow],
                 ['参考资料 · context', d.knowledge],
               ]
                 .filter((x) => x[1])
@@ -298,7 +299,10 @@ window.__ModuleLoader__.load({
             excluded: off ? excluded.filter((id) => id !== a.id) : [...excluded, a.id],
           })
         }
-        const next = ids.filter((id) => id !== a.id && (a.type !== 'Agent' || id !== agent?.id))
+        const previous = ['Agent', 'Workflow'].includes(a.type)
+          ? selected.find((x) => x.type === a.type)
+          : null
+        const next = ids.filter((id) => id !== a.id && id !== previous?.id)
         if (!ids.includes(a.id)) next.push(a.id)
         act('select', { ids: next })
       }
@@ -458,7 +462,16 @@ window.__ModuleLoader__.load({
                             '查看首轮正文请打开「轨迹 → 初始系统提示词 → 系统提示词」，宿主标识下是专家正文。',
                           ),
                         !!view.skillNames?.length &&
-                          h('small', null, '原生技能目录 · ' + view.skillNames.join('、')),
+                          h(
+                            'small',
+                            { style: { overflowWrap: 'anywhere' } },
+                            '已挂载技能 · ' +
+                              view.skillNames
+                                .map((name) =>
+                                  view.slashNames?.includes(name) ? '/' + name : name + '（不可手动调用）',
+                                )
+                                .join('、'),
+                          ),
                         h('small', null, '当前目录 · ' + (preset.cwd || '未知')),
                         !preset.consistent &&
                           h(
@@ -472,7 +485,7 @@ window.__ModuleLoader__.load({
                           h(
                             'div',
                             { style: { ...row, justifyContent: 'space-between' } },
-                            h('small', null, '本会话角色已锁定，可继续调整资料和技能。'),
+                            h('small', null, '本会话角色已锁定，可继续调整流程、资料和技能。'),
                             button('同工作区新建会话', fresh, busy),
                           ),
                         preset.locked &&
@@ -541,7 +554,7 @@ window.__ModuleLoader__.load({
                             placeholder: '搜索名称或目录',
                             onChange: (e) => search(e.target.value),
                           }),
-                          ...['Agent', 'Context', 'Skill'].map((t) => {
+                          ...['Agent', 'Workflow', 'Context', 'Skill'].map((t) => {
                             const items = assets.filter(
                               (a) =>
                                 a.type === t && (a.name + a.folder).toLowerCase().includes(q.toLowerCase()),
@@ -553,7 +566,7 @@ window.__ModuleLoader__.load({
                                   h(
                                     'b',
                                     { style: { minWidth: 70 } },
-                                    t + (t === 'Agent' ? ' · 单选' : ' · 多选'),
+                                    t + (['Agent', 'Workflow'].includes(t) ? ' · 单选' : ' · 多选'),
                                   ),
                                   ...items.map((a) =>
                                     h(
@@ -582,6 +595,39 @@ window.__ModuleLoader__.load({
                                 )
                               : null
                           }),
+                          view.flow &&
+                            h(
+                              'details',
+                              { style: { lineHeight: 1.6 } },
+                              h(
+                                'summary',
+                                { style: { cursor: 'pointer' } },
+                                '流程 · ' +
+                                  view.flow.steps.length +
+                                  ' 步 · ' +
+                                  {
+                                    ready: '发送消息后启动',
+                                    active: '下次发送时继续',
+                                    completed: '清单已完成',
+                                    detached: '清单已变更，暂停跟踪',
+                                  }[view.flow.state],
+                              ),
+                              h('small', null, '全程使用当前 Agent。确认步骤由模型提示，任务栏只记录进度。'),
+                              ...view.flow.steps.map((s) =>
+                                h(
+                                  'div',
+                                  { key: s.content },
+                                  s.content +
+                                    (s.approval ? ' · 需确认' : '') +
+                                    (s.status === 'completed'
+                                      ? ' · 已完成'
+                                      : s.status === 'in_progress'
+                                        ? ' · 进行中'
+                                        : ''),
+                                ),
+                              ),
+                              h('small', null, '取消选择可停止跟踪。重新选择将从第一步开始。'),
+                            ),
                           h(
                             'small',
                             null,

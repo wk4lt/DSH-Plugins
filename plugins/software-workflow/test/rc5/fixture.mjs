@@ -39,6 +39,12 @@ export async function fixture(ctx, root) {
     content:
       '---\nname: private-plan\ndescription: User only.\ndisable-model-invocation: true\n---\nPRIVATE_PLAN_BODY',
   })
+  assets.push({
+    ...item(planId),
+    id: 'modelonly',
+    content:
+      '---\nname: model-only\ndescription: Internal skill.\nuser-invocable: false\n---\nMODEL_ONLY_BODY',
+  })
   item('device').content = 'CONTEXT_DEVICE_TEST'
   item('product-a').auto = true
   item('product-a').content = 'DEFAULT_LAB'

@@ -108,7 +108,8 @@ export function controller(ctx, sources) {
     const changing = old?.agent?.id !== d?.agent?.id || (old?.agent && old.version !== d?.version)
     if ((changing || target !== from) && locked(a))
       throw Error('首轮已开始。请新建会话更换专家，当前会话保持不变。')
-    const before = target !== from || d?.skills?.length ? await tools(a) : []
+    const before = target !== from || d?.skills?.length || d?.flow ? await tools(a) : []
+    if (d?.flow) assert(before.includes('todo_write'), '当前预设未开放原生 todo_write 工具')
     if (d?.skills?.length) assert(before.includes('skill'), '当前策略未开放原生 skill 工具')
     if (target === from) {
       if (d?.agent) guard(a, d)

@@ -1,9 +1,9 @@
 {
   "name": "@wk4lt/dsh-software-workflow",
-  "version": "1.3.0-alpha.5",
+  "version": "1.3.0-alpha.7",
   "private": true,
   "type": "module",
-  "description": "DSH Studio · 会话专家、原生技能与项目资料",
+  "description": "DSH Studio · 工作流、会话专家、原生技能与项目资料",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -21,6 +21,7 @@
     "settings.js",
     "presets.js",
     "native-skills.js",
+    "workflow.js",
     "prompts.js"
   ],
   "dsh": {

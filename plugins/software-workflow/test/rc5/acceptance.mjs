@@ -276,7 +276,7 @@ try {
     assert(un.preset.consistent)
     mounted(fresh, 'standard')
     await assert.rejects(choose(fresh, ['req', 'arch-b']))
-    await assert.rejects(choose(fresh, ['design']))
+    await assert.rejects(choose(fresh, ['standard', 'design']))
     const bind = cache.bind
     cache.bind = () => {
       throw Error('simulated transaction failure')
@@ -286,6 +286,115 @@ try {
     mounted(fresh, 'standard')
     assert.deepEqual((await op(fresh, 'view')).ids, [])
     ok('new session, restore, invalid input and rollback')
+    const todos = (a) => ctx.sessionProjections.stateOf(a.session, 'todos')
+    const flow = await create(),
+      otherFlow = await create()
+    const initial = await choose(flow, ['standard'])
+    await choose(otherFlow, ['standard'])
+    assert.equal(initial.flow.state, 'ready')
+    assert.equal(initial.flow.steps.length, 4)
+    assert(initial.flow.steps[1].approval)
+    const dbg = await op(flow, 'debug', { enabled: true })
+    assert.match(dbg.debug.preview.workflow, /design.md/)
+    assert.equal(todos(flow), null)
+    const listAt = (n) =>
+      initial.flow.steps.map(({ content }, i) => ({
+        content,
+        status: i < n ? 'completed' : i === n ? 'in_progress' : 'pending',
+      }))
+    queue.push(['todo_write', { todos: listAt(1) }])
+    const [startFlow, updateFlow] = await send(flow)
+    assert.equal(count(content(startFlow), '【工作流·标准特性开发】'), 1)
+    assert.equal(count(content(updateFlow), '【工作流·标准特性开发】'), 1)
+    assert.deepEqual(names(startFlow), groups['standard-local'])
+    assert.deepEqual(roles(startFlow), native)
+    assert.deepEqual(todos(flow), listAt(1))
+    assert.equal(todos(otherFlow), null)
+    assert.equal((await op(flow, 'view')).debug.actual.workflow, dbg.debug.preview.workflow)
+    const writes = () => flow.session.snapshotEvents().filter((e) => e.type === 'todo/write')
+    assert.equal(writes().length, 2)
+    assert.deepEqual(writes()[0].data.todos, listAt(0))
+    await choose(flow, ['standard', 'device'])
+    await send(flow, '继续')
+    assert.deepEqual(todos(flow), listAt(1))
+    assert.equal(writes().length, 3)
+    queue.push(['todo_write', { todos: listAt(4) }])
+    await send(flow)
+    assert.equal((await op(flow, 'view')).flow.state, 'completed')
+    await send(flow, '另一个问题')
+    assert.equal(todos(flow), null)
+    assert.equal((await op(flow, 'view')).debug.actual.workflow, '')
+    await choose(flow, [])
+    await choose(flow, ['standard'])
+    await send(flow)
+    assert.deepEqual(todos(flow), listAt(0))
+    ok('workflow selection, runtime context, native progress, isolation, resume, completion and restart')
+    queue.push(['todo_write', { todos: [{ content: 'unrelated', status: 'completed' }] }])
+    await send(otherFlow)
+    assert.equal((await op(otherFlow, 'view')).flow.state, 'detached')
+    await send(otherFlow)
+    assert.equal(todos(otherFlow), null)
+    ok('foreign lists detach instead of being overwritten')
+    for (const mode of ['standard', 'ptc']) {
+      const combined = await create(mirror, mode)
+      await choose(combined, ['design', 'req', planId, 'device'])
+      const [request] = await send(combined)
+      assert(
+        has(request, '【工作流·独立方案设计】') &&
+          has(request, 'CONTEXT_DEVICE_TEST') &&
+          has(request, 'executing-plans'),
+      )
+      assert.deepEqual(roles(request), [0, 1, 0])
+      assert.deepEqual(names(request), mode === 'ptc' ? ['run_code'] : groups['standard-ssh'])
+      assert.equal(todos(combined).length, 2)
+      ok(mode + ' workflow with SSH, expert, context and skill')
+    }
+    // Exercise the exact RPC used by the slash menu. Keep a second session
+    // warm in the same directory and simulate a client caching both results.
+    const slash = await create(),
+      neighbor = await create()
+    await choose(slash, [])
+    const menus = new Map()
+    async function menu(agent) {
+      if (!menus.has(agent.id)) {
+        const { skills } = await ctx.sessionSkillCatalog.list(
+          { sessionId: agent.id },
+          new AbortController().signal,
+        )
+        menus.set(
+          agent.id,
+          skills.map((skill) => skill.name),
+        )
+      }
+      return menus.get(agent.id)
+    }
+    const dispose = ctx.on('agent-preset/selected', (id) => {
+      menus.delete(id)
+    })
+    const originalMenu = await menu(slash)
+    const originalNeighbor = await menu(neighbor)
+    assert(originalMenu.includes('native-probe') && !originalMenu.includes('cpp-code-review'))
+    await send(slash)
+    const selectedMenu = await choose(slash, ['review', 'private', 'modelonly'])
+    assert.deepEqual(selectedMenu.slashNames, ['cpp-code-review', 'private-plan'])
+    const loaded = await menu(slash)
+    assert(
+      loaded.includes('native-probe') &&
+        loaded.includes('cpp-code-review') &&
+        loaded.includes('private-plan'),
+    )
+    assert(!loaded.includes('model-only'))
+    assert.equal(await menu(neighbor), originalNeighbor)
+    await assert.rejects(choose(slash, ['extra']), /冲突/)
+    assert.equal(await menu(slash), loaded)
+    await choose(slash, ['review', 'private', 'modelonly', 'device'])
+    assert.equal(await menu(slash), loaded)
+    await choose(slash, [])
+    assert.deepEqual(await menu(slash), originalMenu)
+    assert(!slash.session.snapshotEvents().some((e) => e.type === 'agent-preset/selected'))
+    mounted(slash, 'standard')
+    dispose()
+    ok('warm slash menu refresh, ZIP, visibility flags, session isolation and locked preset')
     const skill = await create()
     await op(skill, 'project', { project: v.project })
     await op(skill, 'select', { ids: [planId], excluded: ['product-a'] })
@@ -421,9 +530,11 @@ try {
     ok('new session retains read-only and cwd while keeping SSH anchor')
     const plan = await create()
     p.serviceFor(plan, 'planMode').set(plan, true)
-    await choose(plan, ['req'])
+    await choose(plan, ['req', 'standard'])
     const [pb] = await send(plan)
     assert(has(pb, 'You are in plan mode') && names(pb).includes('exit_plan_mode'))
+    assert.equal(todos(plan), null)
+    assert(!has(pb, '【工作流·'))
     ok('plan mode retained')
     const m = await create(local, 'minimal')
     await assert.rejects(choose(m, ['req']), /不支持/)
@@ -482,16 +593,25 @@ try {
         headers: { cookie, origin, 'content-type': 'application/json' },
         body: JSON.stringify(body),
       })
-      if (!response.ok) throw Error(route + ' ' + response.status + ' ' + (await response.text()).slice(0, 160))
+      if (!response.ok)
+        throw Error(route + ' ' + response.status + ' ' + (await response.text()).slice(0, 160))
       return response.json()
     }
     const checkout = root + '/mapped checkout'
     mkdirSync(checkout + '/sub', { recursive: true })
     const earlier = await create(checkout)
     const machineId = 'machine'
-    const { mapping } = await request('mappings', { action: 'save', localPath: checkout, remotePath, machineId })
+    const { mapping } = await request('mappings', {
+      action: 'save',
+      localPath: checkout,
+      remotePath,
+      machineId,
+    })
     const picked = await request('mirror', {
-      machineId, path: remotePath, mappingId: mapping.id, mappingRevision: mapping.revision,
+      machineId,
+      path: remotePath,
+      mappingId: mapping.id,
+      mappingRevision: mapping.revision,
     })
     assert.equal(picked.localMirror, checkout)
     assert.equal((await ctx.workspaceRegistry.resolveByPath(checkout)).path, checkout)
