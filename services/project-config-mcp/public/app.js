@@ -8,6 +8,7 @@ const $ = (id) => document.getElementById(id),
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;')
 const icons = {
+  plug: 'M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0zM12 18v4',
   logo: 'M2 7 12 2l10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5',
   plus: 'M12 4v16M4 12h16',
   chat: 'M4 4h16v13H9l-5 4z',
@@ -52,9 +53,9 @@ let db = [],
   draft,
   filter = 'Workflow',
   q = ''
-const types = ['Workflow', 'Agent', 'Skill', 'Context'],
-  iconsBy = ['arch', 'chat', 'code', 'file'],
-  desc = ['编排步骤与交接', '绑定知识与技能', '提供操作方法', '提供项目知识']
+const types = ['Workflow', 'Agent', 'Skill', 'Context', 'MCP'],
+  iconsBy = ['arch', 'chat', 'code', 'file', 'plug'],
+  desc = ['编排步骤与交接', '绑定知识与技能', '提供操作方法', '提供项目知识', '连接项目工具']
 const get = (id) => db.find((a) => a.id === id),
   by = (t) => db.filter((a) => a.type === t),
   admin = () => location.hash !== '#skill-preview'
@@ -91,6 +92,7 @@ const areas = [
   ['Agent', 'Agent', 'chat', '维护专家指令和关联资产'],
   ['Context', 'Context', 'file', '管理项目知识与开发规范'],
   ['Skill', 'Skill', 'box', '查看技能包、脚本和模板'],
+  ['MCP', 'MCP', 'plug', '管理项目工具服务与连接地址'],
   ['versions', '版本管理', 'refresh', '发布草稿、对比历史内容或恢复指定版本'],
   ['settings', '系统设置', 'settings', '服务连接与访问控制'],
 ]
@@ -215,7 +217,7 @@ function overview() {
   const target = $('projects')
   if (!project) {
     target.innerHTML =
-      '<article class="sheet welcome"><h2>创建第一个项目</h2><p>每个项目独立管理工作流、专家、知识和技能。只需填写名称即可开始。</p>' +
+      '<article class="sheet welcome"><h2>创建第一个项目</h2><p>每个项目独立管理工作流、专家、知识、技能和 MCP 服务。只需填写名称即可开始。</p>' +
       btn('新建项目', 'projectForm(true)', 'btn btn-primary', '') +
       '</article>'
     return
@@ -229,7 +231,7 @@ function overview() {
     esc(project.summary || '暂无项目简介') +
     '</p><div class="overviewGrid">' +
     areas
-      .slice(1, 5)
+      .filter(([t]) => types.includes(t))
       .map(
         ([t, _, icon, hint]) =>
           '<a href="#' +
@@ -303,7 +305,7 @@ function copyForm() {
     head('从其他项目复制') +
       '<div class="projectForm"><label>来源项目<select id="source" onchange="copyList()">' +
       options(list) +
-      '</select></label><label>选择资产<select id="item"></select></label><p>会一并复制依赖项并生成独立 ID。复制的 Context 默认不自动加载。</p>' +
+      '</select></label><label>选择资产<select id="item"></select></label><p>会一并复制依赖项并生成独立 ID。复制的 Context 默认不自动加载。专家及技能依赖的 MCP 按目标项目逻辑名匹配。</p>' +
       btn('复制到当前草稿', 'copyAsset()', 'green') +
       '</div>',
   )
@@ -347,7 +349,7 @@ function navigation() {
   $('sections').innerHTML = areas
     .map(
       ([id, title, icon], i) =>
-        (i === 1 ? '<small>研发资产</small>' : i === 5 ? '<small>管理</small>' : '') +
+        (i === 1 ? '<small>研发资产</small>' : id === 'versions' ? '<small>管理</small>' : '') +
         '<a href="#' +
         id.toLowerCase() +
         '" ' +
@@ -418,9 +420,16 @@ function render() {
         '</button>') +
     '<button class="btn btn-primary" onclick="publishAssets()">发布版本</button>'
   $('root').innerHTML = management()
+  if (filter === 'MCP')
+    $('root').querySelector('.mcpEditor').oninput = () => {
+      $('discovery').textContent = ''
+    }
 }
 function matches(a) {
-  return [a.name, a.id, folder(a.folder), a.type].join(' ').toLowerCase().includes(q.toLowerCase())
+  return [a.name, a.id, folder(a.folder), a.type, a.key, a.url]
+    .join(' ')
+    .toLowerCase()
+    .includes(q.toLowerCase())
 }
 function choose(t, id, force = false) {
   if (!force && changed() && !confirm('放弃当前资产未保存的修改？')) return
@@ -433,9 +442,16 @@ function choose(t, id, force = false) {
       folder: '默认',
       type: t,
       content: '',
-      ...(t === 'Agent' ? { contexts: [], skills: [] } : t === 'Workflow' ? { steps: [] } : {}),
+      ...(t === 'MCP'
+        ? { key: '', url: '' }
+        : t === 'Agent'
+          ? { contexts: [], skills: [], mcps: [] }
+          : t === 'Workflow'
+            ? { steps: [] }
+            : {}),
     },
   )
+  if (draft.type === 'Agent') draft.mcps ??= []
   initial = JSON.stringify(draft)
   if (page !== t) {
     location.hash = t.toLowerCase()
@@ -499,11 +515,56 @@ function changeSet(arr, el) {
   if (el.checked) arr.push(el.value)
   else arr.splice(arr.indexOf(el.value), 1)
 }
+function mcpEditor(a) {
+  return (
+    '<div class="mcpEditor">' +
+    field('逻辑名', 'draft.key', a.key) +
+    '<small>例如 code-intelligence。Skill 用 metadata.mcp 引用，同一项目内唯一。</small>' +
+    field('服务地址 · Streamable HTTP', 'draft.url', a.url) +
+    '<small>填写含路径的完整地址，例如 https://code.example.org/mcp。请勿填写令牌，认证信息仅在 DSH 本机配置。</small>' +
+    field('用途说明（选填）', 'draft.content', a.content) +
+    '<div class="row">' +
+    btn('测试连接并查看工具', 'probeEndpoint(this)', 'btn btn-secondary', 'test') +
+    '<small>仅读取工具目录</small></div>' +
+    '<div id="discovery" role="status" aria-live="polite"></div></div>'
+  )
+}
+async function probeEndpoint(button) {
+  const el = $('discovery'),
+    url = draft.url
+  button.disabled = true
+  el.textContent = '正在连接…'
+  try {
+    const r = await api('probe', { url })
+    const { tools, truncated } = r.browser ? await (await import('/probe.js')).probeMcp(r.url) : r
+    if (!el.isConnected || draft.url !== url) return
+    el.innerHTML =
+      '<strong>' +
+      (r.browser ? '浏览器' : '服务器') +
+      '连接成功 · ' +
+      tools.length +
+      ' 个工具' +
+      (truncated ? '（已截断）' : '') +
+      '</strong>' +
+      tools.map((t) => '<div><b>' + esc(t.name) + '</b><p>' + esc(t.description) + '</p></div>').join('')
+  } catch (e) {
+    el.textContent =
+      '连接失败 · ' + e.message + '。请检查地址、访问权限和跨域设置，或由管理员配置 STUDIO_MCP_PROBE_URLS。'
+  } finally {
+    button.disabled = false
+  }
+}
+
 function editor() {
   let a = draft
   if (filter === 'Skill' && !get(a.id)) return skillZone()
   const uses = db.filter(
-    (x) => x.steps?.some((s) => s.agent === a.id) || x.skills?.includes(a.id) || x.contexts?.includes(a.id),
+    (x) =>
+      x.steps?.some((s) => s.agent === a.id) ||
+      x.skills?.includes(a.id) ||
+      x.contexts?.includes(a.id) ||
+      x.mcps?.includes(a.id) ||
+      x.mcpKeys?.includes(a.key),
   )
   if (filter === 'Skill')
     return (
@@ -518,6 +579,19 @@ function editor() {
           btn('预览文件 · ' + a.paths.length, 'previewStored()', 'green', 'file') +
           btn('下载原始 ZIP', 'downloadSkill()', '', 'down') +
           '</div>'
+        : '') +
+      (a.mcpKeys?.length
+        ? '<h3>依赖的 MCP</h3>' +
+          a.mcpKeys
+            .map(
+              (k) =>
+                '<p>' +
+                esc(k) +
+                ' · ' +
+                esc(by('MCP').find((m) => m.key === k)?.name || '待配置，发布前请补齐') +
+                '</p>',
+            )
+            .join('')
         : '') +
       '<pre class="skillText">' +
       esc(a.content) +
@@ -535,26 +609,28 @@ function editor() {
     field('资产名称', 'draft.name', a.name) +
     field('分组', 'draft.folder', a.folder) +
     '</div>' +
-    field(
-      { Agent: '专家提示词', Workflow: '流程说明', Context: '注入正文', Skill: '技能说明' }[filter],
-      'draft.content',
-      a.content,
-      true,
-    ) +
+    (filter === 'MCP'
+      ? mcpEditor(a)
+      : field(
+          { Agent: '专家提示词', Workflow: '流程说明', Context: '注入正文', Skill: '技能说明' }[filter],
+          'draft.content',
+          a.content,
+          true,
+        )) +
     (filter === 'Context'
       ? '<label class="opt"><input type="checkbox" ' +
         (a.auto ? 'checked' : '') +
         ' onchange="draft.auto=this.checked">项目默认加载</label><p>选择此项目时自动注入，对话内相同条目只加载一次。</p>'
       : filter === 'Agent'
-        ? ['Context', 'Skill']
+        ? ['Context', 'Skill', 'MCP']
             .map((t, i) => {
-              let k = i ? 'skills' : 'contexts'
+              let k = ['contexts', 'skills', 'mcps'][i]
               return (
                 '<h3>' +
-                ['直接注入 Context', '可调用 Skill'][i] +
+                ['直接注入 Context', '可调用 Skill', '连接 MCP 服务'][i] +
                 '</h3>' +
                 checks(
-                  by(t).map((x) => [x.id, x.name]),
+                  by(t).map((x) => [x.id, x.key ? x.name + ' · ' + x.key : x.name]),
                   a[k],
                   'draft.' + k,
                 )

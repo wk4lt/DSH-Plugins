@@ -155,3 +155,24 @@ test('an old workflow binding is inert and cannot be selected', async () => {
   assert.deepEqual(previous.ids, ['old'])
   await assert.rejects(prepare({ ...stored, object: (_, id, ref) => stored.bytes(_, ref) }, previous))
 })
+
+test('local MCP credentials use exact endpoint identity, never appear in settings and can be cleared', async (t) => {
+  const { settings, mcpHeaders } = await import('../settings.js')
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const home = mkdtempSync(join(tmpdir(), 'studio-cred-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const { handle } = settings(home)
+  const action = 'mcpCredential',
+    url = 'https://example.test/a/mcp'
+  assert.deepEqual(await handle({ action, url, token: 'secret' }), { saved: true })
+  assert.deepEqual(mcpHeaders(url, home), { Authorization: 'Bearer secret' })
+  assert.deepEqual(mcpHeaders('https://example.test/b/mcp', home), {})
+  assert.deepEqual(mcpHeaders('http://example.test/a/mcp', home), {})
+  assert(!JSON.stringify(await handle({ action: 'settings' })).includes('secret'))
+  await assert.rejects(handle({ action, url: url + '?t=x', token: 'secret' }))
+  await assert.rejects(handle({ action, url, token: 'ok\r\ninjected' }))
+  await handle({ action, url, clear: true })
+  assert.deepEqual(mcpHeaders(url, home), {})
+})

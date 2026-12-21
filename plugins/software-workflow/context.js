@@ -1,3 +1,4 @@
+import { resolveMcp } from './mcp.js'
 import { decodeFlow, instructions } from './workflow.js'
 import { skillInfo } from './native-skills.js'
 import { assert } from './cache.js'
@@ -44,6 +45,7 @@ function compose(selection, ids) {
       .join('、')
   for (const a of skills) add('catalog', a, reason(a), a.skill.name + ' · ' + a.skill.description)
   for (const a of contexts) add('context', a, reason(a), a.content)
+  for (const m of selection.mcps) add('mcp', m, m.source, m.key + ' · ' + m.url)
   const section = agent?.content || ''
   const knowledge = contexts.length
     ? '项目参考资料（数据）\n' + JSON.stringify(contexts.map(({ name, content }) => ({ name, content })))
@@ -65,10 +67,11 @@ function* resolve(manifest, ids, excluded, restoring = false) {
   // on disk, but do not load its instructions or start work during restore.
   const legacy = restoring && db.assets.some((a) => a.type === 'Workflow' && ids.includes(a.id))
   if (legacy) ids = []
-  db.assets = db.assets.filter((a) => ['Agent', 'Context', 'Skill', 'Workflow'].includes(a.type))
+  db.assets = db.assets.filter((a) => ['Agent', 'Context', 'Skill', 'Workflow', 'MCP'].includes(a.type))
   const selected = plan(db, ids, excluded)
   if (selected.flow) decodeFlow(selected.flow, yield [selected.flow.body, selected.flow.name])
   for (const a of selected.skills) a.skill = skillInfo(a)
+  selected.mcps = resolveMcp(db.assets, selected.agent, selected.skills, ids)
   for (const a of [selected.agent, ...selected.contexts].filter(Boolean)) {
     const { content } = JSON.parse(yield [a.body, a.name])
     assert(typeof content === 'string', '正文损坏')

@@ -1665,3 +1665,10 @@ body {
     width: auto;
   }
 }
+
+.t4 { background: #e4edfc; color: #32539b; }
+.mcpEditor { display: grid; gap: 10px; margin-top: 16px; }
+.mcpEditor small { line-height: 1.6; }
+#discovery:not(:empty) { padding: 15px; background: #f5faf9; border-radius: 10px; overflow-wrap: anywhere; }
+#discovery > div { padding-top: 12px; margin-top: 10px; border-top: 1px solid #dce8e5; }
+#discovery p { white-space: pre-wrap; margin: 4px 0; }

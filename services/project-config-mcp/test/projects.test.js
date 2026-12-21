@@ -208,3 +208,103 @@ test('legacy unpacked ZIP restores all files, corrupt objects leave draft and la
   assert.equal((await admin('/' + id)).revision, 3)
   assert.deepEqual(await read(path + 'manifest'), v2)
 })
+
+const mcp = {
+  id: 'server',
+  name: 'Code',
+  type: 'MCP',
+  content: '',
+  folder: 'test',
+  key: 'code',
+  url: 'https://example.org/mcp',
+}
+const guide = {
+  id: 'search',
+  name: 'search',
+  type: 'Skill',
+  folder: 'test',
+  content: '---\nname: search\ndescription: Search code.\nmetadata:\n  mcp: [code, code]\n---\nFind symbols.',
+}
+const expert = {
+  id: 'dev',
+  type: 'Agent',
+  name: 'Developer',
+  folder: 'test',
+  content: 'review code',
+  skills: ['search'],
+  contexts: [],
+  mcps: ['server'],
+}
+test('MCP settings are versioned, validate logical dependencies and never accept embedded secrets or commands', async (t) => {
+  const { admin, read } = await setup(t)
+  const project = await admin('', { name: 'P', assets: [guide] }, 201)
+  const path = '/' + project.id + '/'
+  assert.deepEqual(project.assets[0].mcpKeys, ['code'])
+  await admin(path + 'publish', { revision: 1 }, 400)
+  for (const bad of [
+    { url: 'file:///tmp/a' },
+    { url: 'https://a:b@host/mcp' },
+    { url: 'https://host/mcp?token=secret' },
+    { headers: {} },
+    { command: 'bad' },
+    { key: 'bad key' },
+  ]) {
+    await admin(path + 'assets', { revision: 1, assets: [{ ...mcp, ...bad }] }, 400)
+  }
+  await admin(path + 'assets', { revision: 1, assets: [mcp, { ...mcp, id: 'second' }] }, 400)
+  await admin(path + 'assets', { revision: 1, assets: [guide, expert] }, 400)
+  await admin(path + 'assets', { revision: 1, assets: [guide, expert, mcp] })
+  const v = await admin(path + 'publish', { revision: 2 })
+  const db = await read(path + 'objects/' + v.sha)
+  assert.deepEqual(db.assets[0].mcpKeys, ['code'])
+  assert.deepEqual(db.assets[1].mcps, ['server'])
+  assert.equal(db.assets[2].url, mcp.url)
+  await admin(path + 'assets', { revision: 2, assets: [{ ...mcp, url: 'https://example.com/mcp' }] })
+  await admin(path + 'publish', { revision: 3 })
+  const restore = await admin(path + 'restore', { target: 1, published: 2, edit: 0, revision: 3 })
+  assert.equal(restore.assets[2].url, mcp.url)
+  assert.deepEqual(restore.assets[1].mcps, ['server'])
+})
+test('project copies use the target project endpoint for the same logical name', async (t) => {
+  const { admin } = await setup(t)
+  const from = await admin('', { name: 'A', assets: [mcp, guide, expert] }, 201)
+  const to = await admin('', { name: 'B' }, 201)
+  const path = '/' + to.id + '/'
+  const copy = { from: from.id, asset: 'dev', sourceRevision: 1, revision: 1 }
+  await admin(path + 'copy', copy, 400)
+  await admin(path + 'assets', {
+    revision: 1,
+    assets: [{ ...mcp, id: 'dest', url: 'https://b.example.org/mcp' }],
+  })
+  const copied = await admin(path + 'copy', { ...copy, revision: 2 })
+  assert.deepEqual(copied.assets.find((x) => x.type === 'Agent').mcps, ['dest'])
+  assert(!JSON.stringify(copied).includes(mcp.url))
+  await admin(path + 'publish', { revision: 3 })
+})
+test('admin probe contacts only configured endpoints, never executes tools or forwards Studio keys', async (t) => {
+  const { admin, req } = await setup(t)
+  const { endpoint } = await import('../../../plugins/software-workflow/test/rc5/mcp.mjs')
+  const { server, url, requests } = await endpoint('probe')
+  const previous = process.env.STUDIO_MCP_PROBE_URLS
+  t.after(() => {
+    server.close()
+    if (previous === undefined) delete process.env.STUDIO_MCP_PROBE_URLS
+    else process.env.STUDIO_MCP_PROBE_URLS = previous
+  })
+  const p = await admin('', { name: 'test' }, 201)
+  const path = '/' + p.id + '/probe'
+  process.env.STUDIO_MCP_PROBE_URLS = url + '/other'
+  assert((await admin(path, { url })).browser)
+  assert.equal(requests.length, 0)
+  process.env.STUDIO_MCP_PROBE_URLS = url
+  await req('admin/projects' + path, { url }, 'read', 401)
+  assert.deepEqual(
+    (await admin(path, { url })).tools.map((t) => t.name),
+    ['code_catalog', 'code_explore', 'code_search'],
+  )
+  assert.deepEqual(
+    requests.map((r) => r.method),
+    ['initialize', 'notifications/initialized', 'tools/list'],
+  )
+  assert(!requests.some((r) => r.auth))
+})

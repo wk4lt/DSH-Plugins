@@ -1,8 +1,46 @@
 import { readFileSync, mkdirSync, writeFileSync, renameSync, rmSync, existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { assert, download } from './cache.js'
+export function mcpEndpoint(value) {
+  assert(
+    typeof value === 'string' && /^https?:\/\//i.test(value) && !/[?#\s\\]/.test(value),
+    '请填写完整的 HTTP(S) MCP 地址，不含参数或片段',
+  )
+  const u = new URL(value)
+  assert(!u.username && !u.password, 'MCP 地址不能包含凭据')
+  return u.href
+}
+function tokens(file) {
+  try {
+    const values = JSON.parse(readFileSync(file, 'utf8'))
+    if (!values || Array.isArray(values) || typeof values !== 'object') throw Error()
+    return values
+  } catch (e) {
+    if (e.code === 'ENOENT') return {}
+    throw Error('本机 MCP 凭据文件无效')
+  }
+}
+function bearer(token) {
+  assert(typeof token === 'string' && /^[\x21-\x7E]+$/.test(token), '本机 MCP 凭据无效')
+  return token
+}
+export function mcpHeaders(url, home = process.env.DSH_HOME || join(homedir(), '.dsh')) {
+  const token = tokens(join(home, 'software-workflow', 'mcp-tokens.json'))[mcpEndpoint(url)]
+  return token === undefined ? {} : { Authorization: 'Bearer ' + bearer(token) }
+}
 export function settings(home) {
+  function save(file, value) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const tmp = file + randomUUID()
+    try {
+      writeFileSync(tmp, JSON.stringify(value), { mode: 0o600, flag: 'wx' })
+      renameSync(tmp, file)
+    } finally {
+      rmSync(tmp, { force: true })
+    }
+  }
   const dir = join(home, 'software-workflow'),
     file = join(dir, 'studio.json'),
     legacy = join(dir, 'project-mcp.json')
@@ -37,6 +75,15 @@ export function settings(home) {
   return {
     current: () => (config.enabled ? config : null),
     async handle({ action, url, enabled, token, clear }) {
+      if (action === 'mcpCredential') {
+        const target = join(dir, 'mcp-tokens.json')
+        const key = mcpEndpoint(url)
+        const values = tokens(target)
+        if (clear === true) delete values[key]
+        else values[key] = bearer(token)
+        save(target, values)
+        return { saved: clear !== true }
+      }
       if (action === 'settings') return info()
       const next = normalized({
         url,
@@ -49,14 +96,7 @@ export function settings(home) {
         return { count: projects.length }
       }
       assert(action === 'save', '未知操作')
-      mkdirSync(dir, { recursive: true, mode: 0o700 })
-      const tmp = file + randomUUID()
-      try {
-        writeFileSync(tmp, JSON.stringify(next), { mode: 0o600, flag: 'wx' })
-        renameSync(tmp, file)
-      } finally {
-        rmSync(tmp, { force: true })
-      }
+      save(file, next)
       config = next
       return info()
     },

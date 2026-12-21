@@ -73,14 +73,28 @@ function check(ok, msg) {
 }
 const str = (x) => typeof x === 'string' && x.trim()
 const list = (x) => Array.isArray(x) && new Set(x).size === x.length
+export function endpoint(value) {
+  check(
+    typeof value === 'string' &&
+      /^https?:\/\//i.test(value) &&
+      !/[?#\s\\]/.test(value) &&
+      value.length <= 2048,
+    '请填写完整 HTTP(S) MCP 地址，不含查询参数、密钥或片段',
+  )
+  const url = new URL(value)
+  check(!url.username && !url.password, 'MCP 地址不能包含凭据')
+  return url.href
+}
 export function validate(db) {
   check(Array.isArray(db) && db.length <= 500, '请提供 0 到 500 项资产')
   check(list(db.map((a) => a.id)), '资产 ID 重复')
+  const names = new Set()
   for (const a of db) {
     const keys = {
       Context: ['auto'],
-      Skill: ['zip', 'paths'],
-      Agent: ['contexts', 'skills'],
+      Skill: ['zip', 'paths', 'mcpKeys'],
+      MCP: ['key', 'url'],
+      Agent: ['contexts', 'skills', 'mcps'],
       Workflow: ['steps'],
     }
     check(
@@ -88,7 +102,7 @@ export function validate(db) {
         str(a.id) &&
         /^[a-zA-Z0-9_-]+$/.test(a.id) &&
         str(a.name) &&
-        str(a.content) &&
+        (a.type === 'MCP' ? typeof a.content === 'string' : str(a.content)) &&
         str(a.folder),
       '请检查资产类型、ID、目录、名称和正文',
     )
@@ -96,6 +110,15 @@ export function validate(db) {
       Object.keys(a).every((k) => ['type', 'id', 'name', 'folder', 'content', ...keys[a.type]].includes(k)),
       a.name + ' 含不支持的字段',
     )
+    if (a.type === 'MCP') {
+      check(
+        typeof a.key === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(a.key),
+        'MCP 逻辑名需以小写字母开头，只能含小写字母、数字、短横线或下划线，最长 32 位',
+      )
+      check(!names.has(a.key), '项目内 MCP 逻辑名重复 · ' + a.key)
+      names.add(a.key)
+      endpoint(a.url)
+    }
     if (a.type === 'Context' && 'auto' in a) check(typeof a.auto === 'boolean', '默认加载开关无效')
     if (a.type === 'Skill' && ('zip' in a || 'paths' in a))
       check(
@@ -110,6 +133,7 @@ export function validate(db) {
       for (const [key, t] of [
         ['contexts', 'Context'],
         ['skills', 'Skill'],
+        ...('mcps' in a ? [['mcps', 'MCP']] : []),
       ])
         check(
           list(a[key]) && a[key].every((id) => find(db, id)?.type === t),

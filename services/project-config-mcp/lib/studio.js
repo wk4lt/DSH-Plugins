@@ -2,7 +2,9 @@ import { existsSync, readFileSync, readdirSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { checkBearer, sendJson } from './api.js'
-import { data, validate } from './assets.js'
+import { parse } from 'yaml'
+import { probeMcp } from '../public/probe.js'
+import { data, validate, endpoint } from './assets.js'
 import { history, read, atomic, check } from './releases.js'
 import { unpack } from './packages.js'
 
@@ -14,11 +16,15 @@ function details({ name, summary = '' }) {
 }
 function prepare(assets, put) {
   let total = 0
-  return validate(assets).map((a) => {
+  validate(assets)
+  const keys = new Set(assets.filter((a) => a.type === 'MCP').map((a) => a.key))
+  return assets.map((a) => {
     const { id, type, name, folder, auto, content } = a
     const meta = { id, type, name, folder }
     if (type !== 'Skill') {
       if (!put) return a
+      if (type === 'MCP') Object.assign(meta, { key: a.key, url: endpoint(a.url) })
+      if (type === 'Agent' && a.mcps?.length) meta.mcps = a.mcps
       if (type === 'Context') meta.auto = !!auto
       if (type === 'Agent') Object.assign(meta, { contexts: a.contexts, skills: a.skills })
       return {
@@ -45,6 +51,23 @@ function prepare(assets, put) {
     const frontmatter = header?.index === 0 ? header[1] : ''
     check(!hasHeader || header?.index === 0, 'Skill 元数据未闭合')
     check(Buffer.byteLength(frontmatter) <= 32768, 'Skill 元数据超过 32 KiB 限制')
+    let deps
+    try {
+      deps = parse(frontmatter, { maxAliasCount: 0, logLevel: 'error' })?.metadata?.mcp
+    } catch {
+      throw Error(a.name + ' · SKILL.md 的 YAML 元数据无效')
+    }
+    delete a.mcpKeys
+    if (deps !== undefined) {
+      check(
+        Array.isArray(deps) && deps.every((k) => typeof k === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(k)),
+        a.name + ' · metadata.mcp 应为逻辑名数组',
+      )
+      if (deps.length) {
+        a.mcpKeys = meta.mcpKeys = [...new Set(deps)]
+        if (put) for (const key of deps) check(keys.has(key), a.name + ' 缺少 MCP · ' + key)
+      }
+    }
     if (!put) return a
     const description = frontmatter.match(/^description:[ \t]*(.+)$/m)?.[1]?.slice(0, 240) || name
     const files = [...pkg.files].map(([path, b]) => ({ path, ...put(b) }))
@@ -53,7 +76,7 @@ function prepare(assets, put) {
 }
 
 // Copy the complete dependency graph with new identifiers. The target never references the source.
-function copyFrom(source, id) {
+function copyFrom(source, id, target) {
   const index = new Map(source.map((a) => [a.id, a])),
     copies = new Map()
   function visit(old) {
@@ -66,6 +89,13 @@ function copyFrom(source, id) {
     if (a.type === 'Agent') {
       a.contexts = a.contexts.map(visit)
       a.skills = a.skills.map(visit)
+      if (a.mcps)
+        a.mcps = a.mcps.map((ref) => {
+          const key = index.get(ref)?.key
+          const found = target.find((x) => x.type === 'MCP' && x.key === key)
+          check(found, '请先在目标项目配置 MCP · ' + key)
+          return found.id
+        })
     }
     if (a.type === 'Workflow') for (const s of a.steps) s.agent = visit(s.agent)
     return a.id
@@ -155,6 +185,17 @@ export function studioApi({ dataDir, adminToken, readToken }) {
       }
       const p = project(id),
         db = p.current()
+      if (op === 'probe') {
+        const url = endpoint(input.url)
+        const allowed = (process.env.STUDIO_MCP_PROBE_URLS || '')
+          .split(',')
+          .map((x) => x.trim())
+          .filter(Boolean)
+        // No arbitrary requests from the server. Non-listed targets can be
+        // tested in the operator's own browser, subject to its CORS policy.
+        if (!adminToken || !allowed.some((x) => endpoint(x) === url)) return send({ browser: true, url })
+        return send(await probeMcp(url))
+      }
       if (op === 'validate') return send({ assets: prepare(input.assets) })
       check(input.revision === db.revision, '草稿已更新，请刷新后再试', 409)
       if (op === 'publish') {
@@ -173,7 +214,7 @@ export function studioApi({ dataDir, adminToken, readToken }) {
         check(input.from !== id, '请选其他项目')
         const source = project(input.from).current()
         check(input.sourceRevision === source.revision, '源项目已更新，请重新选择', 409)
-        const copies = copyFrom(source.assets, input.asset)
+        const copies = copyFrom(source.assets, input.asset, db.assets)
         db.assets = prepare([...db.assets, ...copies])
       } else if (op === 'assets') db.assets = prepare(input.assets)
       else if (!op) Object.assign(db, details(input))

@@ -4,17 +4,19 @@
 
 | 插件 / 服务 | 功能 |
 | --- | --- |
-| [DSH Studio 插件](plugins/software-workflow) | 按会话选择 Workflow、Agent、Skill 和 Context，使用原生待办和 `/` 技能菜单。 |
+| [DSH Studio 插件](plugins/software-workflow) | 按会话选择 Workflow、Agent、Skill、Context 和 MCP，使用原生待办和 `/` 技能菜单。 |
 | [远程工作区](plugins/dsh-remote) | 映射本地与 SSH 目录，支持后台全量上传、下载、取消及进度恢复。 |
-| [DSH Studio 后台](services/project-config-mcp) | 管理项目草稿、复制关联资产、预览 Skill ZIP，发布、对比、恢复和回滚项目版本。 |
+| [DSH Studio 后台](services/project-config-mcp) | 管理项目草稿和 MCP 服务、复制关联资产、预览 Skill ZIP，发布、对比、恢复和回滚项目版本。 |
 
-## DSH Studio 插件 1.3.0-alpha.7
+## DSH Studio 插件 1.3.0-alpha.8
 
-适配 DSH `0.2.2-rc.5`，配套项目服务 `1.3.0-alpha.2` 和 Remote `0.1.18`，建议使用 Node.js 24。项目修改先保存为草稿，发布后才对插件可见。
+适配 DSH `0.2.2-rc.5`，配套项目服务 `1.3.0-alpha.3` 和 Remote `0.1.18`，建议使用 Node.js 24。项目修改先保存为草稿，发布后才对插件可见。
 
 技能沿用 `SKILL.md` 中的名称，例如 `/executing-plans`。后台「版本管理」可编辑版本名称和发布说明、比较任意两个版本、恢复到草稿、回滚和删除历史版本。详见[版本管理与存储](services/project-config-mcp/README.md#版本管理)。
 
-**本版更新**　选择 Workflow 后，发送普通消息即可在对话下方看到原生待办。当前 Agent 按步骤执行，通过 `todo_write` 更新进度。勾选或取消 Skill 后，输入框的 `/` 菜单会按会话刷新。已有 HTTP v2 项目无需重新导入。
+**本版更新**　在项目的「MCP」页保存 Streamable HTTP 地址，给 Agent 勾选服务，或给 Skill 声明 `metadata.mcp: [code]`。不同项目可使用同一个逻辑名 `code`，分别指向各自的索引。由 DSH 在会话内连接，无需手改全局 MCP 配置。请同时升级 Studio 插件和后台。详见[配置示例](services/project-config-mcp/README.md#项目-mcp)。
+
+选择 Workflow 后，发送普通消息即可在对话下方看到原生待办。当前 Agent 按步骤执行，通过 `todo_write` 更新进度。勾选或取消 Skill 后，输入框的 `/` 菜单会按会话刷新。已有 HTTP v2 项目无需重新导入。
 
 本版不会恢复旧版的多专家子会话。仍需旧版审批、重试或继续旧流程的工作区请保留 [alpha.1 插件](https://github.com/wk4lt/DSH-Plugins/tree/72e882e7a2d09034ed360195af328771b9e66b07/plugins/software-workflow) 和原配置。
 
@@ -25,6 +27,7 @@
 在仓库根目录执行以下命令。Windows 也可以双击 [Start-Studio.cmd](Start-Studio.cmd)。
 
 ```sh
+npm ci --prefix services/project-config-mcp --omit=dev --ignore-scripts
 node services/project-config-mcp/server.js
 ```
 
@@ -45,7 +48,7 @@ dsh web
 
 1. 在后台创建项目。名称必填，简介只用于识别项目。无需填写用户本地目录或 SSH 路径。
 2. 在空项目的「项目概览 → 导入资产」选择 [gateway-demo.json](examples/gateway-demo.json)，确认后点击「发布版本」。导入会替换当前项目的全部草稿资产。单独上传 Skill 时，在 Skill 页面拖入 [cpp-code-review.zip](examples/cpp-code-review.zip)，可预览 Markdown、脚本和模板。
-3. 在 DSH 会话打开 Studio 菜单并选择项目。Workflow 和 Agent 各可选一项，Skill 和 Context 可以多选，也可单独选择任意一类。选专家前请使用尚未发送消息的标准或 PTC 会话。新对话可以记住工作区的项目，各对话独立绑定版本与选择。
+3. 在 DSH 会话打开 Studio 菜单并选择项目。Workflow 和 Agent 各可选一项，Skill、Context 和 MCP 可以多选，也可单独选择任意一类。选专家前请使用尚未发送消息的标准或 PTC 会话。新对话可以记住工作区的项目，各对话独立绑定版本与选择。
 4. 选择示例中的「C++ 开发专家」，勾选「开发者模式 · 查看上下文拼接」。发送前看「注入预览」，发送后在会话顶栏项目菜单查看「最近回调」。在「轨迹 → 初始系统提示词」查看专家原文，在「上下文」查看项目资料和原生 `<available_skills>` 技能目录。DSH 通过 `skill` 按需加载技能正文。
 
 5. 验证技能菜单时，选中已发布的 C++ 审查技能，点击「完成」，在输入框中键入 `/cpp-co` 并选择 `cpp-code-review`。以面板「已挂载技能」显示的命令为准。设有 `user-invocable: false` 的技能仅可按其配置使用，不出现在菜单中。

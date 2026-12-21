@@ -79,6 +79,7 @@ export async function fixture(ctx, root) {
   return {
     cache,
     planId,
+    post,
     choose,
     op,
     close: async () => {

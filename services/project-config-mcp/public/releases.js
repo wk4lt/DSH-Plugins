@@ -140,13 +140,18 @@ function releaseContent(left, right) {
     contexts: '关联资料',
     skills: '关联技能',
     steps: '步骤',
+    key: 'MCP 逻辑名',
+    url: '服务地址',
+    mcps: '关联 MCP',
+    mcpKeys: '依赖的 MCP',
     type: '类型',
   }
   function renderField(k, v, map) {
     if (v == null) return '—'
     if (k === 'auto') return v ? '是' : '否'
     const ref = (id) => map.get(id)?.name || id
-    if (k === 'skills' || k === 'contexts') return v.map(ref).join('、') || '无'
+    if (k === 'mcpKeys') return v.join('、')
+    if (k === 'skills' || k === 'contexts' || k === 'mcps') return v.map(ref).join('、') || '无'
     if (k === 'files') return v.map((f) => f.path + ' · ' + f.size + ' B · ' + f.sha.slice(0, 12)).join('\n')
     if (k === 'steps')
       return JSON.stringify(

@@ -96,7 +96,7 @@ try {
     if (end?.data.reason.kind !== 'completed') throw Error(JSON.stringify(ev.slice(-4)).slice(-1950))
     return requests.slice(start)
   }
-  const { cache, choose, op, close, planId } = await (await import('./fixture.mjs')).fixture(ctx, root)
+  const { cache, choose, op, close, planId, post } = await (await import('./fixture.mjs')).fixture(ctx, root)
   const names = (b) => (b.tools || []).map((t) => t.name).sort()
   const content = (b) => JSON.stringify([b.system, b.messages])
   let passed = 0
@@ -641,6 +641,9 @@ try {
     }
     ok('mapped workspace uses the real checkout and keeps its SSH root across cwd and preset changes')
   }
+  await (
+    await import('./mcp.mjs')
+  ).exerciseMcp({ ctx, post, op, create, send, admit, queue, mirror, local, ok, has, names, results })
   console.log('Passed', passed, 'checks with', requests.length, 'requests')
   await close()
   await ctx.fiber.dispose()

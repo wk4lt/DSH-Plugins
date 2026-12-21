@@ -45,6 +45,73 @@ window.__ModuleLoader__.load({
       borderRadius: 7,
       width: '100%',
     }
+    function McpCredential() {
+      const [url, setUrl] = useState(''),
+        [token, setToken] = useState(''),
+        [msg, say] = useState(''),
+        [busy, lock] = useState(false)
+      async function update(clear) {
+        lock(true)
+        try {
+          await request({ action: 'mcpCredential', url: url.trim(), token: clear ? '' : token.trim(), clear })
+          setToken('')
+          say((clear ? '已清除' : '已保存') + '。已连接的会话需在 Studio 中点「重新连接」。')
+        } catch (e) {
+          say(e.message)
+        } finally {
+          lock(false)
+        }
+      }
+      return h(
+        'details',
+        null,
+        h('summary', { style: { cursor: 'pointer' } }, '本机 MCP 凭据（可选）'),
+        h(
+          'div',
+          { style: { ...grid, marginTop: 12 } },
+          h(
+            'small',
+            null,
+            '令牌以明文保存在 DSH 主机，仅用于完全匹配的服务地址。不同项目共用同一地址时也会共用令牌。',
+          ),
+          h(
+            'label',
+            null,
+            'MCP 服务地址',
+            h('input', {
+              style: field,
+              value: url,
+              disabled: busy,
+              placeholder: 'https://host.example/mcp',
+              onChange: (e) => {
+                setUrl(e.target.value)
+                say('')
+              },
+            }),
+          ),
+          h(
+            'label',
+            null,
+            'Bearer 令牌',
+            h('input', {
+              style: field,
+              value: token,
+              type: 'password',
+              autoComplete: 'new-password',
+              disabled: busy,
+              onChange: (e) => setToken(e.target.value),
+            }),
+          ),
+          h(
+            'div',
+            { style: row },
+            button('保存凭据', () => update(false), busy || !url.trim() || !token.trim()),
+            button('清除该地址凭据', () => update(true), busy || !url.trim()),
+          ),
+          h('div', { role: 'status' }, msg),
+        ),
+      )
+    }
     function ProjectSettings() {
       const [c, set] = useState(null),
         [msg, say] = useState(''),
@@ -127,6 +194,7 @@ window.__ModuleLoader__.load({
         ),
         h('div', { role: 'status' }, msg),
         h('small', null, '在对话中选择项目，按需读取所选资产。现有对话保留已选版本。'),
+        h(McpCredential),
       )
     }
     const raw = (text) =>
@@ -262,13 +330,27 @@ window.__ModuleLoader__.load({
         lock(true)
         fail('')
         try {
-          const v = await request({
+          const payload = {
             action,
             sessionId,
             version: view?.version,
             selection: view?.selection,
             ...extra,
-          })
+          }
+          let v = await request(payload)
+          if (seq !== requestId.current) return
+          if (v.confirmMcp) {
+            const list = v.confirmMcp.map((m) => m.key + '  ' + m.url).join('\n')
+            if (
+              !window.confirm(
+                '允许此会话连接以下 MCP 服务？服务将提供工具和指令，并收到调用参数。仅连接你信任的地址。\n\n' +
+                  list,
+              )
+            )
+              return
+            v = await request({ ...payload, approve: v.approve })
+            if (v.confirmMcp) throw Error('服务已更新，请重新选择')
+          }
           if (seq !== requestId.current) return
           set(v)
           if (action === 'list' || action === 'project' || action === 'remember') rememberSet(v.remember)
@@ -554,7 +636,7 @@ window.__ModuleLoader__.load({
                             placeholder: '搜索名称或目录',
                             onChange: (e) => search(e.target.value),
                           }),
-                          ...['Agent', 'Workflow', 'Context', 'Skill'].map((t) => {
+                          ...['Agent', 'Workflow', 'Context', 'Skill', 'MCP'].map((t) => {
                             const items = assets.filter(
                               (a) =>
                                 a.type === t && (a.name + a.folder).toLowerCase().includes(q.toLowerCase()),
@@ -578,7 +660,9 @@ window.__ModuleLoader__.load({
                                           : '') +
                                           a.name +
                                           (view.required.includes(a.id)
-                                            ? ' · 专家必需'
+                                            ? a.type === 'MCP'
+                                              ? ' · 依赖'
+                                              : ' · 专家必需'
                                             : a.auto
                                               ? excluded.includes(a.id)
                                                 ? ' · 默认已关'
@@ -595,6 +679,41 @@ window.__ModuleLoader__.load({
                                 )
                               : null
                           }),
+                          !!view.mcps?.length &&
+                            h(
+                              'section',
+                              { style: { borderTop: '1px solid #8884', paddingTop: 8 } },
+                              h(
+                                'div',
+                                { style: row },
+                                h('b', null, '本会话的 MCP 服务'),
+                                button('刷新', () => act('view'), busy),
+                                button('重新连接', () => act('reconnect'), busy),
+                              ),
+                              ...view.mcps.map((m) =>
+                                h(
+                                  'details',
+                                  { key: m.id, style: { marginTop: 8, overflowWrap: 'anywhere' } },
+                                  h(
+                                    'summary',
+                                    { style: { cursor: 'pointer' } },
+                                    m.name +
+                                      ' · ' +
+                                      ({
+                                        connected: '已连接',
+                                        connecting: '连接中',
+                                        reconnecting: '重连中',
+                                        failed: '连接失败',
+                                      }[m.state] || '未连接') +
+                                      ' · ' +
+                                      m.tools.length +
+                                      ' 个工具',
+                                  ),
+                                  h('p', null, m.source + ' · ' + m.url),
+                                  ...m.tools.map((t) => h('div', { key: t }, h('code', null, t))),
+                                ),
+                              ),
+                            ),
                           view.flow &&
                             h(
                               'details',

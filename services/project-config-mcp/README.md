@@ -1,14 +1,34 @@
-# DSH Studio 项目服务 1.3.0-alpha.2
+# DSH Studio 项目服务 1.3.0-alpha.3
 
 配合 [DSH Studio 插件](../../plugins/software-workflow/README.md) 使用。旧项目 MCP 接口已移除，升级前请备份数据并阅读下面的迁移步骤。
 
-使用 Node.js 24，在本目录运行 `node server.js`。无第三方运行依赖。默认监听 `0.0.0.0:3900`。可以使用 HOST、PORT、DATA_DIR、ADMIN_TOKEN、READ_TOKEN，或命令行参数 --host、--port、--data-dir、--admin-token、--read-token。
+使用 Node.js 24，源码部署先在本目录执行 `npm ci --omit=dev --ignore-scripts` 安装 YAML 解析器。离线服务 ZIP 已包含该依赖。执行 `node server.js` 启动。默认监听 `0.0.0.0:3900`。可以使用 HOST、PORT、DATA_DIR、ADMIN_TOKEN、READ_TOKEN，或命令行参数 --host、--port、--data-dir、--admin-token、--read-token。
 
 默认未配置访问密钥，共用环境请先设置两把不同的密钥。管理密钥可编辑所有草稿，读取密钥可读取所有项目的发布内容。项目划分是数据组织边界，未实现按成员授权。READ_TOKEN 留空时先兼容 MCP_TOKEN，再回退到 ADMIN_TOKEN。服务使用 HTTP，请在可信网络内使用，跨网络部署建议在前面配置 HTTPS。
 
 ## 创建与发布
 
 打开[本机管理台](http://127.0.0.1:3900/)，填写项目名称。简介仅用于识别。可以在空项目中导入 [gateway-demo.json](../../examples/gateway-demo.json) 或拖入 [Skill 示例包](../../examples/cpp-code-review.zip)。确认草稿后点击「发布版本」。[查看项目概览](../../docs/studio/project.png)。
+
+## 项目 MCP
+
+与插件 1.3.0-alpha.8 配套。已有 HTTP v2 服务先停止并备份整个数据目录。解压到新目录时，通过 `DATA_DIR` 或 `--data-dir` 指向原数据目录，确保只有一个实例写入。既有项目无需迁移。新功能需要重新发布并在客户端选择新版本。
+
+1. 项目 A 的「MCP」新增服务，例如逻辑名 `code`、地址 `https://a.example.org/mcp`。项目 B 可用相同的逻辑名和不同的地址。只支持 Streamable HTTP，不下发启动命令或认证头。请勿在地址、说明或技能中放密钥。逻辑名以小写字母开头，最多 32 个字符，可含小写字母、数字、短横线、下划线。
+2. 在 Agent 编辑页勾选「连接 MCP 服务」。或者直接在 Skill 的 SKILL.md 文件头声明依赖，再将该文件放在 ZIP 根目录上传。两者可同时使用。示例见 [find-code](../../examples/find-code/SKILL.md)。
+3. 发布版本。缺失的技能依赖可以暂存草稿，发布时会报错。跨项目复制 Agent 按逻辑名匹配目标服务，直接引用的服务需先在目标项目创建。复制 Skill 只保留逻辑名。版本对比、恢复、回滚会处理该版本的服务地址和关联。地址随发布清单分发，令牌由 DSH 主机单独配置。
+4. 在 DSH 中选择该项目及其专家或技能，确认服务地址。勾选 Skill 时就会解析依赖，Skill 正文仍按需读取。普通 DSH 文件系统 Skill 单独使用时不会触发 Studio 挂载。
+
+```yaml
+---
+name: find-code
+description: 在当前项目的代码索引中定位符号和文件。
+metadata:
+  mcp: [code]
+---
+```
+
+「测试连接并查看工具」执行 MCP 初始化和工具目录查询，不调用业务工具，不携带 Studio 密钥或 DSH 主机凭据。默认由管理浏览器访问，受 CORS、混合内容等策略影响。如需由后台测试，设置 `ADMIN_TOKEN` 和 `STUDIO_MCP_PROBE_URLS`（多个完整地址用逗号分开），只对精确匹配的地址启用。认证服务可能需在 DSH 中配置本机凭据后验证。后台测试结果不能代替 DSH 实际连接。
 
 ## 版本管理
 
@@ -44,6 +64,7 @@
 | GET 或 POST /api/admin/projects | 列举草稿或新建项目 |
 | GET 或 POST /api/admin/projects/{id} | 读取草稿或更新名称及简介 |
 | POST /api/admin/projects/{id}/assets | 替换当前项目的草稿资产 |
+| POST /api/admin/projects/{id}/probe | 测试允许的服务地址或返回浏览器直连选项 |
 | POST /api/admin/projects/{id}/copy | 复制其他草稿中的资产与依赖 |
 | POST /api/admin/projects/{id}/publish | 发布当前项目 |
 | GET /api/admin/projects/{id}/releases | 列举发布记录 |

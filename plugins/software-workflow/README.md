@@ -1,8 +1,8 @@
-# DSH Studio 插件 1.3.0-alpha.7
+# DSH Studio 插件 1.3.0-alpha.8
 
-适配 DSH **0.2.2-rc.5**，保留安装标识 `@wk4lt/dsh-software-workflow`。建议使用 Node.js 24，配套 [Studio 后台 1.3.0-alpha.2](../../services/project-config-mcp/README.md)。不需要迁移已有的 HTTP v2 项目或更新 Remote。
+适配 DSH **0.2.2-rc.5**，保留安装标识 `@wk4lt/dsh-software-workflow`。建议使用 Node.js 24，配套 [Studio 后台 1.3.0-alpha.3](../../services/project-config-mcp/README.md)。不需要迁移已有的 HTTP v2 项目或更新 Remote。
 
-**本版变化**　勾选、撤销或通过专家关联 Skill 后，再输入 `/` 会看到当前会话最新的可用技能。无需刷新页面或新建会话。
+**本版变化**　Agent 与 Skill 可以随项目连接独立的 MCP 服务。勾选、撤销或通过专家关联 Skill 后，再输入 `/` 会看到当前会话最新的可用技能。无需刷新页面或新建会话。
 
 可以单选 Workflow，搭配最多一位 Agent 和多项 Skill、Context。后台现有工作流可直接使用。旧版 alpha.1 的运行记录保留，升级后请重新选择流程。需继续旧版子会话、审批和重试时，请保留旧版与原配置。
 
@@ -24,6 +24,17 @@ dsh web
 ```
 
 在「设置 → DSH Studio」启用连接，填写服务根地址和读取密钥，测试并保存。地址不加 /mcp。只连接可信服务。安装时包管理器还需能解析 YAML 依赖。
+
+## 项目 MCP
+
+后台为每个项目创建 MCP 资产并发布。每项填入唯一的逻辑名和 DSH 主机可直接访问的 Streamable HTTP 地址。SSH 工作区不会自动转发端口，`127.0.0.1` 指 DSH 主机。仅连接可信服务。服务可向模型提供工具和指令，调用时会收到工具参数。
+
+- 在会话选中专家、勾选带 `metadata.mcp` 的 Skill，或手动选择 MCP。首次连接会列出地址并要求确认。取消确认保留原选择。专家或技能仍依赖的服务，需取消相应资产才会断开。专家受 DSH 首轮后的预设锁限制。
+- 服务按项目版本和会话隔离，同一会话的重复依赖只连一次。项目切换、取消、会话销毁会释放对应连接。恢复已确认的会话时重连原版本。连接失败时检查状态并点「重新连接」，依赖未就绪时会阻止发送。已有同名的全局 MCP 工具时请换逻辑名。
+- 「本会话的 MCP 服务」展示连接状态、来源和已注册工具。实际可用范围仍取决于宿主策略。Native 可直接使用 `mcp__code__code_search`，PTC 通过 `run_code` 访问。只挂 Skill 也可在原生角色下连接，无需选择 Studio 专家。
+- 需要认证时，在「设置 → DSH Studio → 本机 MCP 凭据」填写完整地址和 Bearer 令牌。保存或清除后，对已打开的会话点「重新连接」。本机明文文件为 `$DSH_HOME/software-workflow/mcp-tokens.json`，默认根目录为 `~/.dsh`。按规范化后的完整 URL 匹配，同一地址共用凭据。请保护该目录并使用可信的 DSH 主机和 HTTPS。令牌不写入项目发布数据。
+
+安装包解压后，从解压目录执行上面的安装命令，将 `./plugins/software-workflow` 换成 `./software-workflow`。服务端配置和 Skill 示例见[项目 MCP](../../services/project-config-mcp/README.md#项目-mcp)。
 
 ## 选择与验收
 
@@ -95,4 +106,4 @@ Studio 使用会话下方的原生待办。右侧 Better Sidebar 独立展示子
 
 在插件目录运行 `npm test` 和 `npm run test:rc5`。完整测试需要仓库内的示例、配套后台和 Remote。依赖和浏览器复测步骤见[验证记录](../../docs/studio/TESTING.md)。
 
-Linux 上通过 18 项插件测试和 30 组 rc.5 集成检查。另在 Chromium 验证了原生待办、斜杠菜单和两个同目录会话的隔离。使用本地模拟模型和隔离 SSH 服务，未在 Windows Desktop 或在线模型上验收。
+Linux 上通过 19 项插件测试和 34 组 rc.5 集成检查。另在 Chromium 验证了原生待办、斜杠菜单和两个同目录会话的隔离。使用本地模拟模型和隔离 SSH 服务，未在 Windows Desktop 或在线模型上验收。

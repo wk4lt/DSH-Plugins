@@ -1,3 +1,4 @@
+import { connections, approval } from './mcp.js'
 import { randomUUID } from 'node:crypto'
 import { flowView } from './workflow.js'
 import { homedir } from 'node:os'
@@ -22,6 +23,7 @@ const selectionKey = (s) => hash(JSON.stringify([s.version, s.ids, s.excluded]))
 
 export function studio(ctx, cache, getConfig, sources = new Map()) {
   const role = controller(ctx, sources)
+  const mcp = connections(ctx)
   const bindings = new WeakMap(),
     changes = new Set(),
     debug = new Map()
@@ -42,6 +44,7 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
       ids: saved?.ids || [],
       excluded: saved?.excluded || [],
       original: saved?.original,
+      approved: saved?.approved,
       runId: saved?.runId,
       key: scope + sid + version,
       workspace: cwd ? 'workspace' + hash(cwd) : null,
@@ -80,7 +83,7 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
     if (verify) role.guard(agent, d)
     return d
   }
-  const { checks, skills } = registerPrompts(ctx, cache, active, debug)
+  const { checks, skills } = registerPrompts(ctx, cache, active, debug, mcp.guard)
   // rc.5 caches the slash menu separately from the host registry. Its only
   // session-level refresh signal is the current preset announcement. Emit
   // after publishing the binding, without selecting a preset or logging a
@@ -95,16 +98,29 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
 
   // A cold skills/list uses the preset scope, without an agent identity.
   // Drop that snapshot once the restored conversation has a live agent.
-  ctx.on('agent/created', ({ agent, source }) => {
+  async function reconnect(agent, d, force = false) {
+    if (!d?.mcps?.length) return
+    assert(d.approved === approval(d), '请重新确认本会话的 MCP 连接')
+    await mcp.update(agent, d, () => assert(getConfig() === d.cfg, '配置已变化'), force)
+  }
+  ctx.on('agent/created', async ({ agent, source }) => {
     if (source !== 'resume' || agent.session.header.parentSession) return
     const cfg = getConfig()
-    if (cfg && session(agent, cfg).ids.length) refreshMenu(agent)
+    if (cfg && session(agent, cfg).ids.length) {
+      refreshMenu(agent)
+      try {
+        await reconnect(agent, state(session(agent, cfg)))
+      } catch {
+        ctx.logger?.warn('Studio 会话尚未恢复，请检查缓存和 MCP 连接')
+      }
+    }
   })
 
-  function connectionChanged(previous) {
+  async function connectionChanged(previous) {
     skills.invalidate()
     const next = getConfig()
     if (previous?.url === next?.url && previous?.token === next?.token) return
+    await mcp.clear()
     for (const agent of ctx.agents.list()) {
       if (agent.session.header.parentSession) continue
       if (bindings.get(agent)?.skills?.length || (next && session(agent, next).ids.length)) refreshMenu(agent)
@@ -179,23 +195,38 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
       await skills.validate(parent, d, true)
       check()
       const old = state(s)
+      const approved = approval(d)
+      const verified = s.approved === approval(old)
+      const extra =
+        d?.mcps.filter((m) => !verified || !old?.mcps.some((x) => m.key === x.key && m.url === x.url)) || []
+      if (extra.length && body.approve !== approved)
+        return {
+          version: s.version,
+          confirmMcp: extra.map(({ name, key, url }) => ({ name, key, url })),
+          approve: approved,
+        }
+      next.approved = approved
+      if (d) d.approved = approved
       next.runId = d?.flow ? (old?.flow?.id === d.flow.id && s.runId ? s.runId : randomUUID()) : undefined
       if (d) d.runId = next.runId
-      await role.commit(
-        parent,
-        old,
-        d,
-        () => {
-          next.original = d?.original
-          cache.bind(
-            scope,
-            sid,
-            { manifest, offline, ids, excluded, runId: next.runId, original: next.original },
-            d?.refs || [],
-          )
-        },
-        check,
-      )
+      await mcp.update(parent, d, () => {
+        check()
+        return role.commit(
+          parent,
+          old,
+          d,
+          () => {
+            next.original = d?.original
+            cache.bind(
+              scope,
+              sid,
+              { manifest, offline, ids, excluded, runId: next.runId, original: next.original, approved },
+              d?.refs || [],
+            )
+          },
+          check,
+        )
+      })
       if (workspace && action === 'project') {
         if (body.remember && manifest) cache.set(scope, workspace, manifest.id)
         else if (remembered === s.manifest?.id) cache.set(scope, workspace, null)
@@ -218,7 +249,9 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
     if (!cfg) return { disabled: true, assets: [], ids: [] }
     const { action, sessionId } = body
     assert(
-      ['view', 'select', 'project', 'inherit', 'list', 'debug', 'prune', 'remember'].includes(action),
+      ['view', 'select', 'project', 'inherit', 'list', 'debug', 'prune', 'remember', 'reconnect'].includes(
+        action,
+      ),
       '不支持的 Studio 操作',
     )
     const parent = ctx.agents.get(sessionId)
@@ -235,6 +268,7 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
     const auto = action === 'view' && s.initial && remembered && !changes.has(scope + sid)
     if (action === 'project' || action === 'select' || action === 'inherit' || auto) {
       s = await change(s, body, auto, remembered)
+      if (s.confirmMcp) return s
     }
     if (action === 'remember' && workspace && s.manifest) {
       assert(body.version === s.version, '项目已变化')
@@ -266,6 +300,17 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
       cache.prune(true)
     }
     const d = state(s)
+    if (
+      action === 'reconnect' ||
+      (action === 'view' && d?.mcps?.length && mcp.view(parent, d).some((m) => m.state === 'disconnected'))
+    ) {
+      try {
+        assert(parent.status === 'idle' && !changes.has(scope + sid), '请等待当前任务结束')
+        await reconnect(parent, d, action === 'reconnect')
+      } catch (e) {
+        warning = e.message
+      }
+    }
     let tools
     if (trace && !changes.has(scope + sid)) {
       try {
@@ -288,7 +333,12 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
       flow,
       assets: d?.assets || [],
       excluded: s.excluded,
-      required: [...(d?.agent?.contexts || []), ...(d?.agent?.skills || [])],
+      mcps: mcp.view(parent, d),
+      required: [
+        ...(d?.agent?.contexts || []),
+        ...(d?.agent?.skills || []),
+        ...(d?.mcps || []).filter((m) => m.required).map((m) => m.id),
+      ],
       preset: role.describe(parent, d),
       skillNames: (d?.skills || []).map((a) => a.skill.name),
       slashNames: menuEntries(d).map((skill) => skill.name),
@@ -298,7 +348,7 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
       version: s.version,
       selection: selectionKey(s),
       tools,
-      linked: [...(d?.contexts || []), ...(d?.skills || [])].map((a) => a.id),
+      linked: [...(d?.contexts || []), ...(d?.skills || []), ...(d?.mcps || [])].map((a) => a.id),
       debug: trace
         ? {
             preview: d ? inspect(d, flow) : null,
@@ -317,6 +367,7 @@ export async function apply(ctx) {
     cache = new Cache()
   const api = studio(ctx, cache, config.current, sources)
   async function handle(body) {
+    if (body.action === 'mcpCredential') return config.handle(body)
     if (['settings', 'save', 'test'].includes(body.action)) {
       if (body.action === 'save') {
         assert(!api.changes.size, '请先等待当前任务完成')
@@ -324,7 +375,7 @@ export async function apply(ctx) {
       }
       const previous = config.current()
       const response = await config.handle(body)
-      if (body.action === 'save') api.connectionChanged(previous)
+      if (body.action === 'save') await api.connectionChanged(previous)
       return response
     }
     return api.handle(body)

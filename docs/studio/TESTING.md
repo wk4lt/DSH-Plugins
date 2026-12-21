@@ -1,4 +1,12 @@
-# DSH Studio 1.3.0-alpha.7 验证记录
+# DSH Studio 1.3.0-alpha.8 验证记录
+
+2026-12-21，基于 `1fc47133`。Linux、Node 24.24.0、DSH Web 0.2.2-rc.5、Studio 后台 1.3.0-alpha.3。隔离临时目录、回环 SSH 和两个 Streamable HTTP 测试服务，模型接口返回脚本化响应。未接入生产环境、真实代码索引、在线模型或 Windows Desktop。
+
+- 插件 19 项、后台 10 项测试通过。覆盖地址和引用校验、按版本恢复、跨项目复制、工具目录探测和本机令牌。
+- rc.5 联调共 34 组、73 次模型接口请求。两个会话都使用 `code`，原生角色只选 Skill 时 Native 调用返回 AAA，SSH 的 Studio 专家通过 PTC 调用返回 BBB。检查各自服务指令、去重、第三会话不可见、独立取消、部分失败回滚、手动连接、切换项目、会话恢复和凭据重连。
+- Chromium 在隔离后台创建服务、读取工具目录、拖入 find-code ZIP、关联专家并发布。用 DSH CLI 安装插件后，在 Web 中选择项目和专家并确认地址，检查已连接的 3 个工具。
+
+## 历史记录 · 1.3.0-alpha.7
 
 2026-12-19，基于 `f7d731b3`。Linux、Node 24.24.0、DSH Web 0.2.2-rc.5、Studio 后台 1.3.0-alpha.2、Remote 0.1.17。使用隔离的本地 SSH 服务和模拟模型响应，未在 Windows Desktop 或在线模型上验收。
 

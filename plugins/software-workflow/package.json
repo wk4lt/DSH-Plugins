@@ -1,9 +1,9 @@
 {
   "name": "@wk4lt/dsh-software-workflow",
-  "version": "1.3.0-alpha.7",
+  "version": "1.3.0-alpha.8",
   "private": true,
   "type": "module",
-  "description": "DSH Studio · 工作流、会话专家、原生技能与项目资料",
+  "description": "DSH Studio · 工作流、会话专家、原生技能、项目资料与 MCP 服务",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -22,7 +22,8 @@
     "presets.js",
     "native-skills.js",
     "workflow.js",
-    "prompts.js"
+    "prompts.js",
+    "mcp.js"
   ],
   "dsh": {
     "engines": {
@@ -43,7 +44,9 @@
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.1.0",
     "@deepseek-ai/dsh-agent-preset": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.5"
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-mcp-client": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-scope": "0.2.2-rc.5"
   },
   "scripts": {
     "test": "node --test test/*.test.js",

@@ -5,7 +5,7 @@ import { personaTemplate, personaVariable } from './presets.js'
 
 import { registerFlow } from './workflow.js'
 // DSH owns skill catalog assembly, loading and invocation.
-export function registerPrompts(ctx, cache, active, debug) {
+export function registerPrompts(ctx, cache, active, debug, checkMcp) {
   const flow = registerFlow(ctx, cache, active, debug)
   const checks = new WeakMap()
   function record(d, agent, path, text, offset) {
@@ -66,6 +66,7 @@ export function registerPrompts(ctx, cache, active, debug) {
     const a = !options.purpose && options.sessionId && ctx.agents.get(options.sessionId)
     if (a && !a.session.header.parentSession) {
       const d = active(a)
+      checkMcp(a, d)
       if (d?.section) {
         const latest = options.messages.findLast((m) => m.role === 'system' && m.content.some((b) => b.text))
         const text = latest?.content.map((b) => b.text || '').join('') || ''
@@ -88,6 +89,7 @@ export function registerPrompts(ctx, cache, active, debug) {
     text: ({ agent }) => emit(agent, 'knowledge'),
   })
   ctx.on('agent/pre-step', async ({ agent, turn, step, signal }, next) => {
+    if (!agent.session.header.parentSession) checkMcp(agent, active(agent, false))
     if (debug.size) {
       const d = active(agent)
       const actual = d && debug.get(d.key)?.actual
