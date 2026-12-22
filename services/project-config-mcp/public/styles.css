@@ -1476,13 +1476,11 @@ body {
   gap: 16px;
 }
 #login {
-  margin: 10vh auto;
-  max-width: 380px;
   background: white;
   border: 1px solid var(--border);
   border-radius: 16px;
 }
-#login input,
+#login input, #passwordForm input,
 .projectForm :is(input, select, textarea) {
   padding: 11px;
   border-radius: 8px;
@@ -1710,3 +1708,37 @@ body {
   padding: 12px;
   border-radius: 8px;
 }
+
+body.locked .studio { display: block; }
+body.locked :is(.railNav, .mast, #contents) { display: none; }
+body.locked #panel {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: 24px;
+  background: radial-gradient(ellipse at top, #e3f3ee, transparent 66%), #f4f7f8;
+}
+#login {
+  width: 100%;
+  margin: 0;
+  max-width: 404px;
+  padding: 32px;
+  gap: 18px;
+  box-shadow: 0 14px 42px #1638390c;
+}
+#login h2 { margin: 3px 0 0; font-size: 22px; }
+.loginTitle, .barActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.loginTitle { color: var(--primary); font-weight: 700; font-size: 16px; }
+.loginTitle svg { width: 25px; fill: none; stroke: currentColor; stroke-width: 2; }
+#login .btn { padding: 11px; }
+#loginError { color: #a22e2e; }
+#loginError:empty { display: none; }
+#passwordSettings summary { cursor: pointer; color: var(--primary); font-weight: 600; }
+#passwordForm { display: grid; max-width: 390px; gap: 12px; margin-top: 18px; }
+#passwordForm small { color: var(--text-muted); }
+#passwordForm button { justify-self: start; }

@@ -1,3 +1,4 @@
+import { adminAccount, resetAdmin } from './lib/admin.js'
 import { studioApi } from './lib/studio.js'
 import { readFile } from 'node:fs/promises'
 import http from 'node:http'
@@ -34,7 +35,7 @@ export async function readJsonBody(req, maxBytes = MAX_BODY_BYTES) {
   try {
     return JSON.parse(text)
   } catch {
-    throw new Error('Invalid JSON payload')
+    throw new Error('JSON 格式错误')
   }
 }
 
@@ -72,11 +73,16 @@ export async function createProjectConfigServer({
   dataDir = DEFAULT_DATA_DIR,
   publicDir = DEFAULT_PUBLIC_DIR,
   adminToken = '',
+  adminPassword,
+  adminSeed,
   readToken = '',
 } = {}) {
-  const studio = studioApi({ dataDir, adminToken, readToken: readToken || adminToken })
+  const account = await adminAccount(dataDir, adminPassword, adminSeed)
+  const studio = studioApi({ dataDir, account, readToken: readToken || adminToken })
   const server = http.createServer(async (req, res) => {
     try {
+      res.setHeader('X-Frame-Options', 'DENY')
+      res.setHeader('Referrer-Policy', 'no-referrer')
       const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`)
       if (['/studio', '/studio/', '/studio/index.html', '/index.html'].includes(url.pathname)) {
         res.writeHead(308, { Location: '/' })
@@ -87,7 +93,7 @@ export async function createProjectConfigServer({
         return sendJson(res, 200, {
           ok: true,
           api: 2,
-          authRequired: !!adminToken,
+          authRequired: true,
           readAuthRequired: !!(readToken || adminToken),
         })
       if (url.pathname.startsWith('/api/')) return await studio(req, res, url.pathname, readJsonBody)
@@ -120,6 +126,7 @@ export async function createProjectConfigServer({
   return {
     server,
     dataDir,
+    adminConfigured: account.configured,
     port: addr.port,
     url: baseUrl,
     close: () => new Promise((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))),
@@ -132,6 +139,8 @@ function parseCliArgs(argv) {
     port: Number(process.env.PORT ?? 3900),
     dataDir: process.env.DATA_DIR || DEFAULT_DATA_DIR,
     adminToken: process.env.ADMIN_TOKEN || '',
+    adminPassword: process.env.STUDIO_ADMIN_PASSWORD,
+    adminSeed: fileURLToPath(new URL('./initial-admin.json', import.meta.url)),
     readToken: process.env.READ_TOKEN || process.env.MCP_TOKEN || '',
   }
   for (let i = 0; i < argv.length; i++) {
@@ -147,13 +156,19 @@ function parseCliArgs(argv) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const options = parseCliArgs(process.argv.slice(2))
+  if (process.argv.slice(2).includes('--reset-admin')) {
+    const password = await resetAdmin(options.dataDir)
+    console.log('admin · 新密码（仅显示一次） ' + password)
+    process.exit(0)
+  }
   const instance = await createProjectConfigServer(options)
+  if (!instance.adminConfigured)
+    console.warn('管理端已锁定。请停止服务后在同一数据目录执行 node server.js --reset-admin，再启动服务。')
   const bound = instance.server.address()
   console.log(`DSH Studio listening on ${bound.address}:${bound.port}`)
   if (bound.address === '0.0.0.0' || bound.address === '::') {
-    const missing = [!options.adminToken && 'ADMIN_TOKEN', !options.readToken && 'READ_TOKEN'].filter(Boolean)
-    if (missing.length)
-      console.warn(`Warning: listening on all interfaces with ${missing.join(' and ')} unset.`)
+    if (!options.readToken && !options.adminToken)
+      console.warn('Warning: published assets are readable without a READ_TOKEN.')
   }
   console.log(`  Studio:  ${instance.url}/`)
   console.log(`  Storage: ${instance.dataDir}`)

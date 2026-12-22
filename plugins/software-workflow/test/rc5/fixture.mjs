@@ -1,3 +1,4 @@
+import { fixturePassword, login } from './services/project-config-mcp/test/login.js'
 import { readFileSync } from 'node:fs'
 import { unpack } from './services/project-config-mcp/lib/packages.js'
 import { createProjectConfigServer } from './services/project-config-mcp/server.js'
@@ -9,13 +10,14 @@ export async function fixture(ctx, root) {
     host: '127.0.0.1',
     port: 0,
     dataDir: root + '/data',
-    adminToken: 'fixture-admin',
+    adminPassword: fixturePassword,
     readToken: 'fixture-reader',
   })
+  const cookie = await login(srv)
   async function post(path, body = {}) {
     const r = await fetch(srv.url + '/api/admin/projects' + path, {
       method: path.endsWith('/sample') ? 'GET' : 'POST',
-      headers: { Authorization: 'Bearer fixture-admin', 'Content-Type': 'application/json' },
+      headers: { cookie, 'Content-Type': 'application/json' },
       body: path.endsWith('/sample') ? undefined : JSON.stringify(body),
     })
     const json = await r.json()

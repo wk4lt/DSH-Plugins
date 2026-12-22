@@ -124,21 +124,14 @@ function send(path, b) {
   return adminRequest('/api/admin/projects' + path, b)
 }
 async function adminRequest(path, b) {
-  const token = sessionStorage.getItem('studioKey')
   const res = await fetch(path, {
     method: b ? 'POST' : 'GET',
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(b),
   })
   const v = await res.json()
-  if (res.status === 401) {
-    sessionStorage.removeItem('studioKey')
-    $('login').hidden = false
-    $('contents').hidden = true
-    $('switcher').hidden = true
-    $('sections').innerHTML = ''
-    ready = false
-    dismiss()
+  if (res.status === 401 && path !== '/api/admin/login') {
+    showLogin('登录已失效，请重新登录')
   }
   if (!res.ok) throw Error(v.error || '服务请求失败')
   return v
@@ -150,22 +143,62 @@ function api(path, b) {
     return v
   })
 }
-async function unlock() {
-  sessionStorage.setItem('studioKey', $('key').value.trim())
+function showLogin(message = '') {
+  ready = false
+  dismiss()
+  document.body.classList.add('locked')
+  $('contents').hidden = true
+  $('switcher').hidden = true
+  $('login').hidden = false
   $('key').value = ''
-  await bootstrap()
+  $('loginError').textContent = message
+  $('passwordForm').reset()
+}
+async function unlock() {
+  const button = $('login').querySelector('button')
+  button.disabled = true
+  $('loginError').textContent = ''
+  try {
+    await adminRequest('/api/admin/login', { username: $('username').value.trim(), password: $('key').value })
+    $('key').value = ''
+    await bootstrap()
+  } catch (e) {
+    showLogin(e.message)
+  } finally {
+    button.disabled = false
+  }
+}
+async function logout() {
+  if (changed() && !confirm('退出会丢弃未保存的修改，继续？')) return
+  await adminRequest('/api/admin/logout', {})
+  draft = null
+  location.reload()
+}
+async function changePassword() {
+  const newPassword = $('newPassword').value
+  if (newPassword !== $('confirmPassword').value) return toast('两次输入的新密码不一致', 'error')
+  const button = $('passwordForm').querySelector('button')
+  button.disabled = true
+  try {
+    await adminRequest('/api/admin/password', { password: $('oldPassword').value, newPassword })
+    $('passwordSettings').open = false
+    showLogin()
+    toast('密码已修改，请使用新密码登录', 'success')
+  } finally {
+    button.disabled = false
+  }
 }
 async function bootstrap() {
+  sessionStorage.removeItem('studioKey')
+  const session = await adminRequest('/api/admin/session')
+  if (!session.user)
+    return showLogin(session.configured ? '' : '请在服务器本机初始化管理员密码，详见后台安装说明。')
   const health = await (await fetch('/api/health')).json()
-  $('access').textContent = health.authRequired ? '已启用管理密钥' : '未设置，所有可访问此地址的人都可编辑。'
-  $('readAuth').textContent = health.readAuthRequired ? '已启用读取鉴权' : '未启用'
+  $('access').textContent = '管理员 · ' + session.user
+  $('readAuth').textContent = health.readAuthRequired ? '已启用读取鉴权' : '未启用，已发布资产可匿名读取'
   $('origin').textContent = location.origin
-  $('logout').hidden = !health.authRequired
-  if (health.authRequired && !sessionStorage.getItem('studioKey')) {
-    $('login').hidden = false
-    return
-  }
   projects = (await send('')).projects
+  document.body.classList.remove('locked')
   $('login').hidden = true
   $('contents').hidden = false
   $('switcher').hidden = false
@@ -1045,4 +1078,4 @@ async function readEntry(i) {
       out.textContent = err instanceof TypeError ? '仅支持 UTF-8 文本，请下载原包查看。' : err.message
   }
 }
-bootstrap()
+bootstrap().catch((e) => showLogin(e.message))

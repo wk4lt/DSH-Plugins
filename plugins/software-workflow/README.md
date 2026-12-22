@@ -1,6 +1,6 @@
 # DSH Studio 插件 1.3.0-alpha.8
 
-适配 DSH **0.2.2-rc.5**，保留安装标识 `@wk4lt/dsh-software-workflow`。建议使用 Node.js 24，配套 [Studio 后台 1.3.0-alpha.4](../../services/project-config-mcp/README.md)。不需要迁移已有的 HTTP v2 项目或更新 Remote。
+适配 DSH **0.2.2-rc.5**，保留安装标识 `@wk4lt/dsh-software-workflow`。建议使用 Node.js 24，配套 [Studio 后台 1.3.0-alpha.5](../../services/project-config-mcp/README.md)。不需要迁移已有的 HTTP v2 项目或更新 Remote。
 
 **本版变化**　Agent 与 Skill 可以随项目连接独立的 MCP 服务。勾选、撤销或通过专家关联 Skill 后，再输入 `/` 会看到当前会话最新的可用技能。无需刷新页面或新建会话。
 

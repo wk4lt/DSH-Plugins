@@ -6,7 +6,7 @@
     <title>DSH Studio</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
-  <body>
+  <body class="locked">
     <div class="studio">
       <nav class="railNav" aria-label="主导航">
         <div class="logoTitle">
@@ -27,19 +27,23 @@
             <h1 id="heading">项目概览</h1>
             <span id="caption"></span>
           </div>
-          <div class="barActions"><div id="assetButtons" hidden></div></div>
+          <div class="barActions">
+            <div id="assetButtons" hidden></div>
+            <button id="logout" type="button" class="btn btn-ghost" onclick="logout()">退出登录</button>
+          </div>
         </header>
-        <form
-          id="login"
-          hidden
-          onsubmit="
-            event.preventDefault()
-            unlock()
-          "
-        >
-          <h2>管理控制台</h2>
-          <input type="password" id="key" autocomplete="current-password" placeholder="输入 ADMIN_TOKEN" />
-          <button class="btn btn-primary">解锁</button>
+        <form id="login" hidden onsubmit="event.preventDefault(); unlock()">
+          <div class="loginTitle">
+            <svg viewBox="0 0 32 32" aria-hidden="true">
+              <path d="M2 9 16 2l14 7-14 7zM2 16l14 7 14-7M2 23l14 7 14-7" />
+            </svg>
+            DSH Studio
+          </div>
+          <h2>管理员登录</h2>
+          <label>账号<input name="username" id="username" autocomplete="username" value="admin" required /></label>
+          <label>密码<input name="password" type="password" id="key" autocomplete="current-password" placeholder="请输入管理员密码" required /></label>
+          <div id="loginError" role="alert"></div>
+          <button type="submit" class="btn btn-primary">登录</button>
         </form>
         <main id="contents" hidden>
           <div id="projects"></div>
@@ -55,20 +59,18 @@
               <dt>插件读取</dt>
               <dd id="readAuth"></dd>
             </dl>
-            <p>
-              在 DSH Studio 设置中填写服务地址。其他机器连接时请使用服务器实际 IP。管理端使用
-              ADMIN_TOKEN，客户端使用 READ_TOKEN。
-            </p>
-            <button
-              class="btn btn-secondary"
-              id="logout"
-              onclick="
-                sessionStorage.removeItem('studioKey')
-                location.reload()
-              "
-            >
-              锁定后台
-            </button>
+            <p>DSH 插件使用读取密钥访问已发布资产。请勿在插件中填写管理员密码。</p>
+            <details id="passwordSettings">
+              <summary>修改管理员密码</summary>
+              <form id="passwordForm" onsubmit="event.preventDefault(); changePassword()">
+                <input type="hidden" name="username" value="admin" autocomplete="username" />
+                <label>当前密码<input id="oldPassword" type="password" autocomplete="current-password" required /></label>
+                <label>新密码<input id="newPassword" type="password" minlength="12" maxlength="256" autocomplete="new-password" required /></label>
+                <label>确认新密码<input id="confirmPassword" type="password" minlength="12" maxlength="256" autocomplete="new-password" required /></label>
+                <small>至少 12 个字符。修改成功后，所有管理员会话都需重新登录。</small>
+                <button class="btn btn-primary" type="submit">保存新密码</button>
+              </form>
+            </details>
             <section id="probeSettings">
               <h2>MCP 测试地址</h2>
               <p>仅允许 Studio 后台测试下列完整地址。所有项目共用这份列表，撤销授权不会断开 DSH 会话。</p>

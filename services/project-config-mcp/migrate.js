@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { digest } from './lib/packages.js'
 import { validate } from './lib/assets.js'
-import { createProjectConfigServer } from './server.js'
+import { projectStore } from './lib/studio.js'
 
 // Explicit, additive import. Existing projects, original storage and publications are never modified.
 export async function migrate(dataDir) {
@@ -46,34 +46,19 @@ export async function migrate(dataDir) {
     })
   }
   if (!items.length) return []
-  const adminToken = randomUUID(),
-    app = await createProjectConfigServer({ host: '127.0.0.1', port: 0, dataDir, adminToken })
+  const { list, create } = projectStore(dataDir)
   const report = []
-  try {
-    async function call(path, data) {
-      const res = await fetch(app.url + '/api/admin/projects' + path, {
-        method: data ? 'POST' : 'GET',
-        headers: { Authorization: 'Bearer ' + adminToken, 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
-      })
-      const body = await res.json()
-      if (!res.ok) throw Error(body.error)
-      return body
+  const names = new Set(list(true).map((p) => p.name))
+  for (const { name, summary, assets } of items) {
+    if (names.has(name)) {
+      report.push('跳过同名项目 ' + name)
+      continue
     }
-    const names = new Set((await call('')).projects.map((p) => p.name))
-    for (const { name, summary, assets } of items) {
-      if (names.has(name)) {
-        report.push('跳过同名项目 ' + name)
-        continue
-      }
-      await call('', { name, summary, assets })
-      names.add(name)
-      report.push('已导入草稿 ' + name + ' · ' + assets.length + ' 项')
-    }
-    return report
-  } finally {
-    await app.close()
+    create({ name, summary, assets })
+    names.add(name)
+    report.push('已导入草稿 ' + name + ' · ' + assets.length + ' 项')
   }
+  return report
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const result = await migrate(

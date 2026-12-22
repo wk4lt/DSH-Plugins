@@ -1,3 +1,4 @@
+import { fixturePassword, login } from '../../../services/project-config-mcp/test/login.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
@@ -25,7 +26,7 @@ async function setup(t) {
     host: '127.0.0.1',
     port: 0,
     dataDir: home,
-    adminToken: 'admin',
+    adminPassword: fixturePassword,
     readToken: 'reader',
   })
   const cache = new Cache(join(home, 'cache'))
@@ -41,10 +42,11 @@ async function setup(t) {
     cache.db.close()
     rmSync(home, { recursive: true, force: true })
   })
-  const call = async (path, body, token = 'admin') => {
+  const cookie = await login(srv)
+  const call = async (path, body) => {
     const r = await fetch(srv.url + '/api/admin/projects' + path, {
       method: body ? 'POST' : 'GET',
-      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      headers: { cookie, 'Content-Type': 'application/json' },
       body: body && JSON.stringify(body),
     })
     return { status: r.status, ...(await r.json()) }

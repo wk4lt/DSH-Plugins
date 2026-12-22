@@ -104,8 +104,7 @@ function copyFrom(source, id, target) {
   return [...copies.values()]
 }
 
-export function studioApi({ dataDir, adminToken, readToken }) {
-  const probes = probeAccess(dataDir, adminToken)
+export function projectStore(dataDir) {
   const root = join(dataDir, 'projects-v2')
   mkdirSync(root, { recursive: true, mode: 0o700 })
   function project(id) {
@@ -136,8 +135,29 @@ export function studioApi({ dataDir, adminToken, readToken }) {
       })
       .sort((a, b) => a.name.localeCompare(b.name, 'zh'))
   }
+  function create(input) {
+    const info = details(input),
+      id = randomUUID()
+    return project(id).save({ id, ...info, revision: 1, assets: prepare(input.assets ?? []) })
+  }
+  return { list, project, create }
+}
+
+export function studioApi({ dataDir, account, readToken }) {
+  const probes = probeAccess(dataDir)
+  const { list, project, create } = projectStore(dataDir)
   return async (req, res, path, body) => {
     const send = (v, status = 200) => sendJson(res, status, v)
+    if (path.startsWith('/api/admin/')) {
+      try {
+        if (!(await account.verify(req, res, path, body))) return
+      } catch (error) {
+        return send(
+          { error: error.status ? error.message : '管理请求失败，请检查服务状态' },
+          error.status || 500,
+        )
+      }
+    }
     const permissions = path === '/api/admin/mcp-probes'
     const match = path.match(
       /^\/api\/(admin|v2)\/projects(?:\/([0-9a-f-]{36})(?:\/([a-z]+)(?:\/([0-9a-f]{64}|[1-9][0-9]{0,14}))?)?)?$/,
@@ -145,7 +165,7 @@ export function studioApi({ dataDir, adminToken, readToken }) {
     if (!match && !permissions) return send({ error: '接口不存在' }, 404)
     const [, kind, id, op, key] = match || [],
       admin = permissions || kind === 'admin'
-    if (!checkBearer(req, admin ? adminToken : readToken)) return send({ error: '密钥无效' }, 401)
+    if (!admin && !checkBearer(req, readToken)) return send({ error: '密钥无效' }, 401)
     try {
       if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host)
         return send({ error: '来源不匹配' }, 403)
@@ -178,15 +198,9 @@ export function studioApi({ dataDir, adminToken, readToken }) {
       check(admin && req.method === 'POST' && !key, '仅允许管理端写入', 405)
       check(req.headers['content-type']?.startsWith('application/json'), '需要 JSON', 415)
       const input = await body(req, permissions || op === 'probe' ? 16384 : 64 * 1024 * 1024)
+      check(account.session(req), '登录已失效，请重新登录', 401)
       if (permissions) return send({ addresses: probes.addresses(input) })
-      if (!id) {
-        const info = details(input),
-          key = randomUUID()
-        return send(
-          project(key).save({ id: key, ...info, revision: 1, assets: prepare(input.assets ?? []) }),
-          201,
-        )
-      }
+      if (!id) return send(create(input), 201)
       const p = project(id),
         db = p.current()
       if (op === 'probe') return send(await probes.test(input?.url))

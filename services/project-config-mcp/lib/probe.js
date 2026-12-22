@@ -3,10 +3,9 @@ import { endpoint } from './assets.js'
 import { read, atomic, check } from './releases.js'
 
 // An asset, an import, or a rollback must never grant network access.
-export function probeAccess(dataDir, adminToken) {
+export function probeAccess(dataDir) {
   const file = join(dataDir, 'mcp-probes.json')
   function addresses(change) {
-    check(adminToken, '后台测试需要管理密钥。请先为 Studio 设置 ADMIN_TOKEN 并重启一次，再登录管理台。', 403)
     const configured = (process.env.STUDIO_MCP_PROBE_URLS || '')
       .split(',')
       .map((x) => x.trim())

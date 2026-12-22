@@ -8,10 +8,11 @@ if [[ ! -d "$deps/@deepseek-ai/dsh" ]]; then deps="$repo/plugins/software-workfl
 test -d "$deps/@deepseek-ai/dsh" || { echo 'Install DSH 0.2.2-rc.5 test dependencies first'; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-mkdir -p "$tmp"/{local/sub,remote,home,dsh,case/{candidate,plugins/dsh-remote,services/project-config-mcp}}
+mkdir -p "$tmp"/{local/sub,remote,home,dsh,case/{candidate,plugins/dsh-remote,services/project-config-mcp/test}}
 cp "$repo/plugins/software-workflow/"{*.js,package.json} "$tmp/case/candidate/"
 cp -r "$repo/plugins/dsh-remote/"{lib,package.json,vendor} "$tmp/case/plugins/dsh-remote/"
 cp -r "$repo/services/project-config-mcp/"{lib,public,package.json,server.js} "$tmp/case/services/project-config-mcp/"
+cp "$repo/services/project-config-mcp/test/login.js" "$tmp/case/services/project-config-mcp/test/"
 cp "$repo/examples/cpp-code-review.zip" *.mjs "$tmp/case/"
 ln -s "$deps" "$tmp/case/node_modules"
 mkdir "$tmp/case/plugins/dsh-remote/node_modules"

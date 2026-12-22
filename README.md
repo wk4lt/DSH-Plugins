@@ -10,11 +10,11 @@
 
 ## DSH Studio 插件 1.3.0-alpha.8
 
-适配 DSH `0.2.2-rc.5`，配套项目服务 `1.3.0-alpha.4` 和 Remote `0.1.18`，建议使用 Node.js 24。项目修改先保存为草稿，发布后才对插件可见。
+适配 DSH `0.2.2-rc.5`，配套项目服务 `1.3.0-alpha.5` 和 Remote `0.1.18`，建议使用 Node.js 24。项目修改先保存为草稿，发布后才对插件可见。
 
 技能沿用 `SKILL.md` 中的名称，例如 `/executing-plans`。后台「版本管理」可编辑版本名称和发布说明、比较任意两个版本、恢复到草稿、回滚和删除历史版本。详见[版本管理与存储](services/project-config-mcp/README.md#版本管理)。
 
-**后台 1.3.0-alpha.4**　MCP 测试由后台统一发起。启用管理密钥后，在网页首次测试时确认地址，或前往「系统设置 → MCP 测试地址」管理授权。无需逐个配置环境变量，已装 alpha.8 的客户端无需更新。详见[后台连接测试](services/project-config-mcp/README.md#后台连接测试)。
+**后台 1.3.0-alpha.5**　新增 admin 管理员登录，所有管理操作均由服务端校验会话。登录后，在网页首次测试时确认地址，或前往「系统设置 → MCP 测试地址」管理授权。无需逐个配置环境变量，已装 alpha.8 的客户端无需更新。详见[后台连接测试](services/project-config-mcp/README.md#后台连接测试)。
 
 在项目的「MCP」页保存 Streamable HTTP 地址，给 Agent 勾选服务，或给 Skill 声明 `metadata.mcp: [code]`。不同项目可使用同一个逻辑名 `code`，分别指向各自的索引。由 DSH 在会话内连接，无需手改全局 MCP 配置。首次使用项目 MCP 需要 Studio 插件 alpha.8 及配套后台。详见[配置示例](services/project-config-mcp/README.md#项目-mcp)。
 
@@ -33,7 +33,9 @@ npm ci --prefix services/project-config-mcp --omit=dev --ignore-scripts
 node services/project-config-mcp/server.js
 ```
 
-打开 [本机管理台](http://127.0.0.1:3900/)。默认监听 `0.0.0.0:3900`，未配置密钥时任何能访问后台的人均可编辑。仅在本机体验时可加 `--host 127.0.0.1`。多人部署请在启动前设置不同的 `ADMIN_TOKEN` 和 `READ_TOKEN`，插件只填读取密钥。每把读取密钥可查看全部已发布项目，项目划分不提供成员权限隔离。
+打开 [本机管理台](http://127.0.0.1:3900/)，使用 `admin` 登录。若是源码首次安装，请在启动前执行 `node services/project-config-mcp/server.js --reset-admin`，保存控制台生成的密码。已有管理员账号时无需重置。私有初始化包可直接使用随包交付的账号信息。详见[管理员登录](services/project-config-mcp/README.md#管理员登录)。
+
+默认监听 `0.0.0.0:3900`。仅在本机体验时可加 `--host 127.0.0.1`。多人部署请使用 HTTPS 和独立的 `READ_TOKEN`。插件只填读取密钥。未设置任何读取凭据时，已发布资产仍可匿名读取。旧 `ADMIN_TOKEN` 不再提供管理权限，仅作为兼容读取密钥的最后回退项。
 
 ### 安装 Studio 插件
 

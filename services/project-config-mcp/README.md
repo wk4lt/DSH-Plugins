@@ -1,10 +1,18 @@
-# DSH Studio 项目服务 1.3.0-alpha.4
+# DSH Studio 项目服务 1.3.0-alpha.5
 
 配合 [DSH Studio 插件](../../plugins/software-workflow/README.md) 使用。旧项目 MCP 接口已移除，升级前请备份数据并阅读下面的迁移步骤。
 
 使用 Node.js 24，源码部署先在本目录执行 `npm ci --omit=dev --ignore-scripts` 安装 YAML 解析器。离线服务 ZIP 已包含该依赖。执行 `node server.js` 启动。默认监听 `0.0.0.0:3900`。可以使用 HOST、PORT、DATA_DIR、ADMIN_TOKEN、READ_TOKEN，或命令行参数 --host、--port、--data-dir、--admin-token、--read-token。
 
-默认未配置访问密钥，共用环境请先设置两把不同的密钥。管理密钥可编辑所有草稿，读取密钥可读取所有项目的发布内容。项目划分是数据组织边界，未实现按成员授权。READ_TOKEN 留空时先兼容 MCP_TOKEN，再回退到 ADMIN_TOKEN。服务使用 HTTP，请在可信网络内使用，跨网络部署建议在前面配置 HTTPS。
+## 管理员登录
+
+管理后台仅允许 `admin` 登录。新建和编辑项目、修改任何资产、发布、回滚、删除版本以及 MCP 测试授权都需要有效的管理员会话。请使用 HTTPS 反向代理，保留 Host 并正确设置 X-Forwarded-Proto。直接通过 HTTP 访问时密码和登录会话没有传输加密。
+
+- 私有安装包如带有 `initial-admin.json`，在数据目录尚未设置账号时会导入初始密码校验值。首次登录后请到「系统设置 → 修改管理员密码」更换密码。请勿公开分发此安装包。
+- 源码安装没有通用密码。首次启动前在服务器本机执行 `node server.js --reset-admin`，记下命令显示的一次性输出，然后运行 `node server.js`。两次使用相同的 `DATA_DIR` 或 `--data-dir`。也可用 `STUDIO_ADMIN_PASSWORD` 为首次启动提供至少 12 个字符的密码，初始化后请移除该环境变量。未初始化时管理端保持锁定。
+- 忘记密码时停服，在同一数据目录执行上述重置命令并重启。密码记录使用随机盐和 scrypt，保存于 `DATA_DIR/studio-admin.json`，不在网页静态目录中。仅允许服务器运维人员访问数据和安装目录。已有密码优先于安装包和初始密码环境变量。
+- 管理会话有效期为 8 小时。退出登录撤销当前会话，修改密码或重启后台会使所有会话失效。连续失败过多会短暂限制登录。自动化管理请求需先向 `/api/admin/login` 提交 JSON 字段 `username` 和 `password`，后续使用响应中的会话 Cookie。
+- 插件仍只使用读取密钥。读取已发布内容的密钥按 `READ_TOKEN`、`MCP_TOKEN`、旧 `ADMIN_TOKEN` 的顺序取第一个非空值，均未设置时已发布资产允许匿名读取。旧 `ADMIN_TOKEN` 不再授权任何管理操作。升级已有服务请沿用原数据目录和读取配置，避免在迁移读取密钥时意外开放访问。请勿把管理员密码作为读取密钥。项目尚未按成员划分读取权限。
 
 ## 创建与发布
 
@@ -30,7 +38,7 @@ metadata:
 
 ### 后台连接测试
 
-1. 保留原来的管理密钥、读取密钥和数据目录。若未设置管理密钥，请先设置不同的 `ADMIN_TOKEN` 与 `READ_TOKEN`，重启后台，用管理密钥登录网页，并在 DSH 插件设置中填写读取密钥。未启用管理鉴权时，后台不会代发 MCP 请求。
+1. 用管理员账号登录网页。插件继续使用原有的独立读取配置。
 2. 在「MCP」填写完整的 Streamable HTTP 地址，点击「测试连接并查看工具」。第一次测试新地址时，核对协议、主机、端口和路径后点击「允许并测试」。无需预先保存草稿、修改环境变量或重启服务。取消时不会访问目标。
 3. 「系统设置 → MCP 测试地址」可以添加和撤销授权。该列表由所有项目共用，独立保存在 `DATA_DIR/mcp-probes.json`，备份时请一并保留。授权不会随项目导入、发布或回滚而改变。旧版 `STUDIO_MCP_PROBE_URLS` 中的地址继续有效，在网页中只读。
 
@@ -69,7 +77,11 @@ metadata:
 
 | 方法与地址 | 用途 |
 | --- | --- |
-| GET /api/health | 服务版本和鉴权开关 |
+| GET /api/health | API 版本和鉴权开关 |
+| GET /api/admin/session | 查询是否已初始化和当前登录状态 |
+| POST /api/admin/login | 使用管理员账号和密码登录 |
+| POST /api/admin/logout | 退出当前管理会话 |
+| POST /api/admin/password | 使用当前密码修改密码，撤销所有管理会话 |
 | GET /api/v2/projects | 已发布项目列表 |
 | GET /api/v2/projects/{id}/manifest | 当前版本和目录的 SHA-256 与大小 |
 | GET /api/v2/projects/{id}/objects/{sha} | 目录、资产正文或 Skill 文件 |

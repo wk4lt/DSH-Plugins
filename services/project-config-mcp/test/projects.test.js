@@ -1,3 +1,4 @@
+import { fixturePassword, login } from './login.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
@@ -24,16 +25,20 @@ async function setup(t) {
     host: '127.0.0.1',
     port: 0,
     dataDir,
-    adminToken: 'admin',
+    adminPassword: fixturePassword,
     readToken: 'read',
   })
   t.after(async () => {
     await s.close()
     rmSync(dataDir, { recursive: true, force: true })
   })
+  const cookie = await login(s)
   async function req(path, body, token = 'admin', expected = 200) {
     const response = await fetch(s.url + '/api/' + path, {
-      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      headers: {
+        ...(token === 'admin' ? { cookie } : { authorization: 'Bearer ' + token }),
+        'content-type': 'application/json',
+      },
       method: body ? 'POST' : 'GET',
       body: body ? JSON.stringify(body) : undefined,
     })
@@ -342,10 +347,10 @@ test('web permissions are admin-only, persisted independently, precise and revoc
     host: '127.0.0.1',
     port: 0,
     dataDir,
-    adminToken: 'fresh',
+    readToken: 'read',
   })
   try {
-    const r = await fetch(restarted.url + '/api/' + api, { headers: { authorization: 'Bearer fresh' } })
+    const r = await fetch(restarted.url + '/api/' + api, { headers: { cookie: await login(restarted) } })
     assert.deepEqual(await r.json(), list)
   } finally {
     await restarted.close()
@@ -368,11 +373,8 @@ test('no server probing on unauthenticated installations, no browser fallback', 
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(b),
     })
-  const p = await (await post('projects', { name: 'A' })).json()
-  const url = 'http://127.0.0.1:1/mcp'
-  for (const route of ['mcp-probes', 'projects/' + p.id + '/probe']) {
-    const r = await post(route, { url, action: 'allow' })
-    assert.equal(r.status, 403)
-    assert.match((await r.json()).error, /ADMIN_TOKEN/)
+  for (const path of ['projects', 'mcp-probes', 'projects/00000000-0000-0000-0000-000000000000/probe']) {
+    const r = await post(path, { url: 'http://127.0.0.1:1/mcp', action: 'allow' })
+    assert.equal(r.status, 401)
   }
 })
