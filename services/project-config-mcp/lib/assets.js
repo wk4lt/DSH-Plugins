@@ -81,6 +81,7 @@ export function endpoint(value) {
       value.length <= 2048,
     '请填写完整 HTTP(S) MCP 地址，不含查询参数、密钥或片段',
   )
+  check(URL.canParse(value), 'MCP 地址无效，请检查主机名和端口')
   const url = new URL(value)
   check(!url.username && !url.password, 'MCP 地址不能包含凭据')
   return url.href

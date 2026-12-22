@@ -1,4 +1,4 @@
-# DSH Studio 项目服务 1.3.0-alpha.3
+# DSH Studio 项目服务 1.3.0-alpha.4
 
 配合 [DSH Studio 插件](../../plugins/software-workflow/README.md) 使用。旧项目 MCP 接口已移除，升级前请备份数据并阅读下面的迁移步骤。
 
@@ -28,7 +28,19 @@ metadata:
 ---
 ```
 
-「测试连接并查看工具」执行 MCP 初始化和工具目录查询，不调用业务工具，不携带 Studio 密钥或 DSH 主机凭据。默认由管理浏览器访问，受 CORS、混合内容等策略影响。如需由后台测试，设置 `ADMIN_TOKEN` 和 `STUDIO_MCP_PROBE_URLS`（多个完整地址用逗号分开），只对精确匹配的地址启用。认证服务可能需在 DSH 中配置本机凭据后验证。后台测试结果不能代替 DSH 实际连接。
+### 后台连接测试
+
+1. 保留原来的管理密钥、读取密钥和数据目录。若未设置管理密钥，请先设置不同的 `ADMIN_TOKEN` 与 `READ_TOKEN`，重启后台，用管理密钥登录网页，并在 DSH 插件设置中填写读取密钥。未启用管理鉴权时，后台不会代发 MCP 请求。
+2. 在「MCP」填写完整的 Streamable HTTP 地址，点击「测试连接并查看工具」。第一次测试新地址时，核对协议、主机、端口和路径后点击「允许并测试」。无需预先保存草稿、修改环境变量或重启服务。取消时不会访问目标。
+3. 「系统设置 → MCP 测试地址」可以添加和撤销授权。该列表由所有项目共用，独立保存在 `DATA_DIR/mcp-probes.json`，备份时请一并保留。授权不会随项目导入、发布或回滚而改变。旧版 `STUDIO_MCP_PROBE_URLS` 中的地址继续有效，在网页中只读。
+
+测试由 Studio 服务器发出，浏览器只请求同源管理接口。请确保服务器能访问目标地址，注意 `127.0.0.1` 指 Studio 服务器自身。后台只访问管理员明确允许的完整地址，不跟随重定向，不发送 Studio 密钥或 DSH 凭据。测试完成 MCP 初始化和工具目录查询，尝试释放测试会话，不调用业务工具。整个发现流程超时为 10 秒。
+
+- 连接被拒绝时，检查目标监听地址和端口。超时或网络不可达时，检查 Studio 服务器到 MCP 的路由和防火墙。
+- HTTP 401 或 403 表示服务需要认证或访问受限，可在 DSH 本机配置令牌并验证实际连接。HTTP 404 请核对完整路径。
+- 协议错误时，请确认目标支持 Streamable HTTP，返回有效的 MCP JSON 或 SSE 数据，并参考错误中显示的失败阶段。
+
+测试权限与 DSH 插件连接互相独立。撤销授权不影响现有 DSH 会话。测试失败也不会阻止保存合法的服务地址和发布项目。
 
 ## 版本管理
 
@@ -64,7 +76,9 @@ metadata:
 | GET 或 POST /api/admin/projects | 列举草稿或新建项目 |
 | GET 或 POST /api/admin/projects/{id} | 读取草稿或更新名称及简介 |
 | POST /api/admin/projects/{id}/assets | 替换当前项目的草稿资产 |
-| POST /api/admin/projects/{id}/probe | 测试允许的服务地址或返回浏览器直连选项 |
+| GET /api/admin/mcp-probes | 列出允许测试的地址和环境变量管理标记 |
+| POST /api/admin/mcp-probes | 传入 `url` 和 `action`（`allow` 或 `revoke`）即时更新授权 |
+| POST /api/admin/projects/{id}/probe | 传入 `url`，未授权时返回 `needsApproval` 和规范地址，授权后由后台查询工具目录 |
 | POST /api/admin/projects/{id}/copy | 复制其他草稿中的资产与依赖 |
 | POST /api/admin/projects/{id}/publish | 发布当前项目 |
 | GET /api/admin/projects/{id}/releases | 列举发布记录 |

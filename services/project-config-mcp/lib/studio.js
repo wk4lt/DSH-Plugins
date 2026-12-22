@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { checkBearer, sendJson } from './api.js'
 import { parse } from 'yaml'
-import { probeMcp } from '../public/probe.js'
+import { probeAccess } from './probe.js'
 import { data, validate, endpoint } from './assets.js'
 import { history, read, atomic, check } from './releases.js'
 import { unpack } from './packages.js'
@@ -105,6 +105,7 @@ function copyFrom(source, id, target) {
 }
 
 export function studioApi({ dataDir, adminToken, readToken }) {
+  const probes = probeAccess(dataDir, adminToken)
   const root = join(dataDir, 'projects-v2')
   mkdirSync(root, { recursive: true, mode: 0o700 })
   function project(id) {
@@ -137,17 +138,19 @@ export function studioApi({ dataDir, adminToken, readToken }) {
   }
   return async (req, res, path, body) => {
     const send = (v, status = 200) => sendJson(res, status, v)
+    const permissions = path === '/api/admin/mcp-probes'
     const match = path.match(
       /^\/api\/(admin|v2)\/projects(?:\/([0-9a-f-]{36})(?:\/([a-z]+)(?:\/([0-9a-f]{64}|[1-9][0-9]{0,14}))?)?)?$/,
     )
-    if (!match) return send({ error: '接口不存在' }, 404)
-    const [, kind, id, op, key] = match,
-      admin = kind === 'admin'
+    if (!match && !permissions) return send({ error: '接口不存在' }, 404)
+    const [, kind, id, op, key] = match || [],
+      admin = permissions || kind === 'admin'
     if (!checkBearer(req, admin ? adminToken : readToken)) return send({ error: '密钥无效' }, 401)
     try {
       if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host)
         return send({ error: '来源不匹配' }, 403)
       if (req.method === 'GET') {
+        if (permissions) return send({ addresses: probes.addresses() })
         if (!id) return send({ projects: list(admin) })
         const p = project(id),
           m = read(p.latest)
@@ -174,7 +177,8 @@ export function studioApi({ dataDir, adminToken, readToken }) {
       }
       check(admin && req.method === 'POST' && !key, '仅允许管理端写入', 405)
       check(req.headers['content-type']?.startsWith('application/json'), '需要 JSON', 415)
-      const input = await body(req, 64 * 1024 * 1024)
+      const input = await body(req, permissions || op === 'probe' ? 16384 : 64 * 1024 * 1024)
+      if (permissions) return send({ addresses: probes.addresses(input) })
       if (!id) {
         const info = details(input),
           key = randomUUID()
@@ -185,17 +189,7 @@ export function studioApi({ dataDir, adminToken, readToken }) {
       }
       const p = project(id),
         db = p.current()
-      if (op === 'probe') {
-        const url = endpoint(input.url)
-        const allowed = (process.env.STUDIO_MCP_PROBE_URLS || '')
-          .split(',')
-          .map((x) => x.trim())
-          .filter(Boolean)
-        // No arbitrary requests from the server. Non-listed targets can be
-        // tested in the operator's own browser, subject to its CORS policy.
-        if (!adminToken || !allowed.some((x) => endpoint(x) === url)) return send({ browser: true, url })
-        return send(await probeMcp(url))
-      }
+      if (op === 'probe') return send(await probes.test(input?.url))
       if (op === 'validate') return send({ assets: prepare(input.assets) })
       check(input.revision === db.revision, '草稿已更新，请刷新后再试', 409)
       if (op === 'publish') {

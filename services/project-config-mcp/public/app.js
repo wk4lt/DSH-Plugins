@@ -120,9 +120,12 @@ function toast(msg, kind = '') {
   clearTimeout(timer)
   timer = setTimeout(() => (n.hidden = true), 4200)
 }
-async function send(path, b) {
+function send(path, b) {
+  return adminRequest('/api/admin/projects' + path, b)
+}
+async function adminRequest(path, b) {
   const token = sessionStorage.getItem('studioKey')
-  const res = await fetch('/api/admin/projects' + path, {
+  const res = await fetch(path, {
     method: b ? 'POST' : 'GET',
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
     body: JSON.stringify(b),
@@ -389,7 +392,7 @@ async function navigate() {
   for (const id of ['projects', 'settings', 'versions', 'root']) $(id).hidden = id !== page
   $('panel').scrollTop = 0
   if (page === 'projects') return overview()
-  if (page === 'settings') return
+  if (page === 'settings') return loadProbeSettings()
   $('root').innerHTML = ''
   if (page === 'skill-preview') {
     $('root').hidden = false
@@ -422,7 +425,8 @@ function render() {
   $('root').innerHTML = management()
   if (filter === 'MCP')
     $('root').querySelector('.mcpEditor').oninput = () => {
-      $('discovery').textContent = ''
+      $('discovery').replaceChildren()
+      $('discovery').className = ''
     }
 }
 function matches(a) {
@@ -515,46 +519,6 @@ function changeSet(arr, el) {
   if (el.checked) arr.push(el.value)
   else arr.splice(arr.indexOf(el.value), 1)
 }
-function mcpEditor(a) {
-  return (
-    '<div class="mcpEditor">' +
-    field('逻辑名', 'draft.key', a.key) +
-    '<small>例如 code-intelligence。Skill 用 metadata.mcp 引用，同一项目内唯一。</small>' +
-    field('服务地址 · Streamable HTTP', 'draft.url', a.url) +
-    '<small>填写含路径的完整地址，例如 https://code.example.org/mcp。请勿填写令牌，认证信息仅在 DSH 本机配置。</small>' +
-    field('用途说明（选填）', 'draft.content', a.content) +
-    '<div class="row">' +
-    btn('测试连接并查看工具', 'probeEndpoint(this)', 'btn btn-secondary', 'test') +
-    '<small>仅读取工具目录</small></div>' +
-    '<div id="discovery" role="status" aria-live="polite"></div></div>'
-  )
-}
-async function probeEndpoint(button) {
-  const el = $('discovery'),
-    url = draft.url
-  button.disabled = true
-  el.textContent = '正在连接…'
-  try {
-    const r = await api('probe', { url })
-    const { tools, truncated } = r.browser ? await (await import('/probe.js')).probeMcp(r.url) : r
-    if (!el.isConnected || draft.url !== url) return
-    el.innerHTML =
-      '<strong>' +
-      (r.browser ? '浏览器' : '服务器') +
-      '连接成功 · ' +
-      tools.length +
-      ' 个工具' +
-      (truncated ? '（已截断）' : '') +
-      '</strong>' +
-      tools.map((t) => '<div><b>' + esc(t.name) + '</b><p>' + esc(t.description) + '</p></div>').join('')
-  } catch (e) {
-    el.textContent =
-      '连接失败 · ' + e.message + '。请检查地址、访问权限和跨域设置，或由管理员配置 STUDIO_MCP_PROBE_URLS。'
-  } finally {
-    button.disabled = false
-  }
-}
-
 function editor() {
   let a = draft
   if (filter === 'Skill' && !get(a.id)) return skillZone()

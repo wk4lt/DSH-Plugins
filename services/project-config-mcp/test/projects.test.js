@@ -294,9 +294,11 @@ test('admin probe contacts only configured endpoints, never executes tools or fo
   const p = await admin('', { name: 'test' }, 201)
   const path = '/' + p.id + '/probe'
   process.env.STUDIO_MCP_PROBE_URLS = url + '/other'
-  assert((await admin(path, { url })).browser)
+  assert.deepEqual(await admin(path, { url }), { needsApproval: true, url })
   assert.equal(requests.length, 0)
   process.env.STUDIO_MCP_PROBE_URLS = url
+  assert.deepEqual(await req('admin/mcp-probes'), { addresses: [{ url, fixed: true }] })
+  await req('admin/mcp-probes', { action: 'revoke', url }, 'admin', 409)
   await req('admin/projects' + path, { url }, 'read', 401)
   assert.deepEqual(
     (await admin(path, { url })).tools.map((t) => t.name),
@@ -307,4 +309,70 @@ test('admin probe contacts only configured endpoints, never executes tools or fo
     ['initialize', 'notifications/initialized', 'tools/list'],
   )
   assert(!requests.some((r) => r.auth))
+})
+
+test('web permissions are admin-only, persisted independently, precise and revocable', async (t) => {
+  const { admin, req, dataDir } = await setup(t)
+  const { endpoint } = await import('../../../plugins/software-workflow/test/rc5/mcp.mjs')
+  const { server, url, requests } = await endpoint('targets')
+  t.after(() => server.close())
+  const p = await admin('', { name: 'A', assets: [{ ...mcp, url }] }, 201)
+  const project = '/' + p.id
+  const path = project + '/probe'
+  const api = 'admin/mcp-probes'
+  const change = { action: 'allow', url }
+  await req(api, null, 'read', 401)
+  await req(api, change, 'read', 401)
+  await req('v2/mcp-probes', null, 'read', 404)
+  await req(api, { ...change, url: url + '?key=demo' }, 'admin', 400)
+  await req(api, { ...change, url: 'file:///demo' }, 'admin', 400)
+  await req(api, { ...change, url: 'http://example.org:100000/mcp' }, 'admin', 400)
+  await req(api, { ...change, url: 'https://user:pass@example.org/mcp' }, 'admin', 400)
+  assert.deepEqual(await req(api), { addresses: [] })
+  assert.deepEqual(await admin(path, { url }), { needsApproval: true, url })
+  assert.equal(requests.length, 0)
+  const list = { addresses: [{ url, fixed: false }] }
+  assert.deepEqual(await req(api, change), list)
+  assert.deepEqual(await req(api, change), list)
+  assert.equal((await admin(path, { url: url + '/other' })).needsApproval, true)
+  assert.equal(requests.length, 0)
+  assert.equal((await admin(path, { url })).tools.length, 3)
+  assert.equal((await admin(project)).revision, 1)
+  const restarted = await createProjectConfigServer({
+    host: '127.0.0.1',
+    port: 0,
+    dataDir,
+    adminToken: 'fresh',
+  })
+  try {
+    const r = await fetch(restarted.url + '/api/' + api, { headers: { authorization: 'Bearer fresh' } })
+    assert.deepEqual(await r.json(), list)
+  } finally {
+    await restarted.close()
+  }
+  assert.deepEqual(await req(api, { action: 'revoke', url }), { addresses: [] })
+  assert.equal((await admin(path, { url })).needsApproval, true)
+  assert.equal(requests.length, 3)
+})
+
+test('no server probing on unauthenticated installations, no browser fallback', async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'studio-noauth-'))
+  const app = await createProjectConfigServer({ host: '127.0.0.1', port: 0, dataDir })
+  t.after(async () => {
+    await app.close()
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+  const post = (path, b) =>
+    fetch(app.url + '/api/admin/' + path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(b),
+    })
+  const p = await (await post('projects', { name: 'A' })).json()
+  const url = 'http://127.0.0.1:1/mcp'
+  for (const route of ['mcp-probes', 'projects/' + p.id + '/probe']) {
+    const r = await post(route, { url, action: 'allow' })
+    assert.equal(r.status, 403)
+    assert.match((await r.json()).error, /ADMIN_TOKEN/)
+  }
 })

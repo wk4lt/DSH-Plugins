@@ -69,6 +69,21 @@
             >
               锁定后台
             </button>
+            <section id="probeSettings">
+              <h2>MCP 测试地址</h2>
+              <p>仅允许 Studio 后台测试下列完整地址。所有项目共用这份列表，撤销授权不会断开 DSH 会话。</p>
+              <form id="probeForm" hidden>
+                <input
+                  type="url"
+                  id="probeUrl"
+                  aria-label="允许测试的 MCP 地址"
+                  placeholder="https://code.example.org/mcp"
+                  required
+                />
+                <button type="submit" class="btn btn-primary">允许测试</button>
+              </form>
+              <div id="probeList" aria-live="polite"></div>
+            </section>
           </div>
         </main>
       </div>
@@ -76,6 +91,7 @@
     <dialog id="modal"></dialog>
     <div id="notice" hidden role="status"></div>
     <script src="/releases.js"></script>
+    <script src="/mcp.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

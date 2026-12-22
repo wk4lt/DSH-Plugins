@@ -10,11 +10,13 @@
 
 ## DSH Studio 插件 1.3.0-alpha.8
 
-适配 DSH `0.2.2-rc.5`，配套项目服务 `1.3.0-alpha.3` 和 Remote `0.1.18`，建议使用 Node.js 24。项目修改先保存为草稿，发布后才对插件可见。
+适配 DSH `0.2.2-rc.5`，配套项目服务 `1.3.0-alpha.4` 和 Remote `0.1.18`，建议使用 Node.js 24。项目修改先保存为草稿，发布后才对插件可见。
 
 技能沿用 `SKILL.md` 中的名称，例如 `/executing-plans`。后台「版本管理」可编辑版本名称和发布说明、比较任意两个版本、恢复到草稿、回滚和删除历史版本。详见[版本管理与存储](services/project-config-mcp/README.md#版本管理)。
 
-**本版更新**　在项目的「MCP」页保存 Streamable HTTP 地址，给 Agent 勾选服务，或给 Skill 声明 `metadata.mcp: [code]`。不同项目可使用同一个逻辑名 `code`，分别指向各自的索引。由 DSH 在会话内连接，无需手改全局 MCP 配置。请同时升级 Studio 插件和后台。详见[配置示例](services/project-config-mcp/README.md#项目-mcp)。
+**后台 1.3.0-alpha.4**　MCP 测试由后台统一发起。启用管理密钥后，在网页首次测试时确认地址，或前往「系统设置 → MCP 测试地址」管理授权。无需逐个配置环境变量，已装 alpha.8 的客户端无需更新。详见[后台连接测试](services/project-config-mcp/README.md#后台连接测试)。
+
+在项目的「MCP」页保存 Streamable HTTP 地址，给 Agent 勾选服务，或给 Skill 声明 `metadata.mcp: [code]`。不同项目可使用同一个逻辑名 `code`，分别指向各自的索引。由 DSH 在会话内连接，无需手改全局 MCP 配置。首次使用项目 MCP 需要 Studio 插件 alpha.8 及配套后台。详见[配置示例](services/project-config-mcp/README.md#项目-mcp)。
 
 选择 Workflow 后，发送普通消息即可在对话下方看到原生待办。当前 Agent 按步骤执行，通过 `todo_write` 更新进度。勾选或取消 Skill 后，输入框的 `/` 菜单会按会话刷新。已有 HTTP v2 项目无需重新导入。
 
