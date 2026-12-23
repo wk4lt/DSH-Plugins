@@ -1,8 +1,10 @@
-# DSH Studio 插件 1.3.0-alpha.8
+# DSH Studio 插件 1.3.0-alpha.9
 
 适配 DSH **0.2.2-rc.5**，保留安装标识 `@wk4lt/dsh-software-workflow`。建议使用 Node.js 24，配套 [Studio 后台 1.3.0-alpha.5](../../services/project-config-mcp/README.md)。不需要迁移已有的 HTTP v2 项目或更新 Remote。
 
-**本版变化**　Agent 与 Skill 可以随项目连接独立的 MCP 服务。勾选、撤销或通过专家关联 Skill 后，再输入 `/` 会看到当前会话最新的可用技能。无需刷新页面或新建会话。
+**本版变化**　新会话和会话顶栏固定显示「DSH Studio」，沿用 Preset 的透明底、主题文字和悬停样式。打开后按分类浏览，或跨分类搜索名称、目录和类型。勾号代表已选，「已选」包含自动挂载的依赖。展开「已挂载技能」可核对斜杠命令。本版仅更新前端。
+
+**已有功能**　Agent 与 Skill 可以随项目连接独立的 MCP 服务。勾选、撤销或通过专家关联 Skill 后，再输入 `/` 会看到当前会话最新的可用技能。无需刷新页面或新建会话。
 
 可以单选 Workflow，搭配最多一位 Agent 和多项 Skill、Context。后台现有工作流可直接使用。旧版 alpha.1 的运行记录保留，升级后请重新选择流程。需继续旧版子会话、审批和重试时，请保留旧版与原配置。
 
@@ -102,7 +104,11 @@ Studio 使用会话下方的原生待办。右侧 Better Sidebar 独立展示子
 - [native-skills.js](native-skills.js) 使用 rc.5 的 `ctx.skills.registerProvider`。只有调用方传入当前会话的 scope 才可列出或加载技能。未验证其他 DSH 版本。
 - [cache.js](cache.js) 使用本机 SQLite，按服务地址与密钥摘要分区。可通过 `DSH_STUDIO_CACHE` 指定目录，`DSH_STUDIO_CACHE_MB` 默认 1024 MiB。被会话引用的对象受保护。离线只能读取已缓存的内容。设置文件位于 DSH_HOME 下的 software-workflow 目录，包含凭据，请勿共享。
 
-## 本次验证
+## 当前版本验证
+
+在本目录执行 `node --test test/studio-picker.test.js` 可运行 6 项前端模拟测试，覆盖两处入口、500 项资产筛选、已选与必需依赖、单选、多选和默认资料排除。尚未在实际 DSH 或 Windows Desktop 中验证本次外观。
+
+## 上一版验证记录（alpha.8）
 
 在插件目录运行 `npm test` 和 `npm run test:rc5`。完整测试需要仓库内的示例、配套后台和 Remote。依赖和浏览器复测步骤见[验证记录](../../docs/studio/TESTING.md)。
 

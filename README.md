@@ -8,7 +8,9 @@
 | [远程工作区](plugins/dsh-remote) | 映射本地与 SSH 目录，支持后台全量上传、下载、取消及进度恢复。 |
 | [DSH Studio 后台](services/project-config-mcp) | 管理项目草稿和 MCP 服务、复制关联资产、预览 Skill ZIP，发布、对比、恢复和回滚项目版本。 |
 
-## DSH Studio 插件 1.3.0-alpha.8
+## DSH Studio 插件 1.3.0-alpha.9
+
+新会话和会话顶栏固定显示「DSH Studio」，入口沿用原生 Preset 样式。打开后按分类浏览，或按名称、目录、类型跨分类搜索。「已选」列出当前会话选择和自动挂载的依赖。仅需更新插件，后台和 Remote 可保持原版本。
 
 适配 DSH `0.2.2-rc.5`，配套项目服务 `1.3.0-alpha.5` 和 Remote `0.1.18`，建议使用 Node.js 24。项目修改先保存为草稿，发布后才对插件可见。
 
@@ -16,7 +18,7 @@
 
 **后台 1.3.0-alpha.5**　新增 admin 管理员登录，所有管理操作均由服务端校验会话。登录后，在网页首次测试时确认地址，或前往「系统设置 → MCP 测试地址」管理授权。无需逐个配置环境变量，已装 alpha.8 的客户端无需更新。详见[后台连接测试](services/project-config-mcp/README.md#后台连接测试)。
 
-在项目的「MCP」页保存 Streamable HTTP 地址，给 Agent 勾选服务，或给 Skill 声明 `metadata.mcp: [code]`。不同项目可使用同一个逻辑名 `code`，分别指向各自的索引。由 DSH 在会话内连接，无需手改全局 MCP 配置。首次使用项目 MCP 需要 Studio 插件 alpha.8 及配套后台。详见[配置示例](services/project-config-mcp/README.md#项目-mcp)。
+在项目的「MCP」页保存 Streamable HTTP 地址，给 Agent 勾选服务，或给 Skill 声明 `metadata.mcp: [code]`。不同项目可使用同一个逻辑名 `code`，分别指向各自的索引。由 DSH 在会话内连接，无需手改全局 MCP 配置。首次使用项目 MCP 需要 Studio 插件 alpha.8 或更高版本及配套后台。详见[配置示例](services/project-config-mcp/README.md#项目-mcp)。
 
 选择 Workflow 后，发送普通消息即可在对话下方看到原生待办。当前 Agent 按步骤执行，通过 `todo_write` 更新进度。勾选或取消 Skill 后，输入框的 `/` 菜单会按会话刷新。已有 HTTP v2 项目无需重新导入。
 
@@ -53,7 +55,7 @@ dsh web
 1. 在后台创建项目。名称必填，简介只用于识别项目。无需填写用户本地目录或 SSH 路径。
 2. 在空项目的「项目概览 → 导入资产」选择 [gateway-demo.json](examples/gateway-demo.json)，确认后点击「发布版本」。导入会替换当前项目的全部草稿资产。单独上传 Skill 时，在 Skill 页面拖入 [cpp-code-review.zip](examples/cpp-code-review.zip)，可预览 Markdown、脚本和模板。
 3. 在 DSH 会话打开 Studio 菜单并选择项目。Workflow 和 Agent 各可选一项，Skill、Context 和 MCP 可以多选，也可单独选择任意一类。选专家前请使用尚未发送消息的标准或 PTC 会话。新对话可以记住工作区的项目，各对话独立绑定版本与选择。
-4. 选择示例中的「C++ 开发专家」，勾选「开发者模式 · 查看上下文拼接」。发送前看「注入预览」，发送后在会话顶栏项目菜单查看「最近回调」。在「轨迹 → 初始系统提示词」查看专家原文，在「上下文」查看项目资料和原生 `<available_skills>` 技能目录。DSH 通过 `skill` 按需加载技能正文。
+4. 选择示例中的「C++ 开发专家」，勾选「开发者模式 · 查看上下文拼接」。发送前看「注入预览」，发送后在会话顶栏的「DSH Studio」菜单查看「最近回调」。在「轨迹 → 初始系统提示词」查看专家原文，在「上下文」查看项目资料和原生 `<available_skills>` 技能目录。DSH 通过 `skill` 按需加载技能正文。
 
 5. 验证技能菜单时，选中已发布的 C++ 审查技能，点击「完成」，在输入框中键入 `/cpp-co` 并选择 `cpp-code-review`。以面板「已挂载技能」显示的命令为准。设有 `user-invocable: false` 的技能仅可按其配置使用，不出现在菜单中。
 6. 验证工作流时，选中一条 Workflow，展开「流程」查看步骤与确认点，再发送任务。下一条普通消息会恢复未完成的清单。工作流沿用当前角色和工具，确认点依靠模型遵循指令。详见[工作流运行说明](plugins/software-workflow/README.md#如何运行工作流)。

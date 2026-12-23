@@ -20,8 +20,8 @@ window.__ModuleLoader__.load({
           onClick: click,
           disabled,
           style: {
-            color: accent ? 'white' : 'inherit',
-            background: accent ? '#06795f' : 'transparent',
+            color: 'var(--dsw-alias-label-primary, inherit)',
+            background: accent ? 'var(--dsw-alias-interactive-bg-hover, #8882)' : 'transparent',
             border: '1px solid #8886',
             borderRadius: 7,
             maxWidth: '100%',
@@ -29,6 +29,7 @@ window.__ModuleLoader__.load({
             textOverflow: 'ellipsis',
             padding: '6px 12px',
             font: 'inherit',
+            fontWeight: accent ? 600 : 400,
             cursor: 'pointer',
             opacity: disabled && !accent ? 0.55 : 1,
           },
@@ -36,7 +37,7 @@ window.__ModuleLoader__.load({
         text,
       )
     const row = { display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }
-    const grid = { display: 'grid', gap: 12, minWidth: 0 }
+    const grid = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 12, minWidth: 0 }
     const field = {
       padding: 9,
       color: 'inherit',
@@ -314,12 +315,125 @@ window.__ModuleLoader__.load({
         ),
       )
     }
-    function Studio({ sessionId, compact, host }) {
+    const studioStyles = `
+      .wk-studio {
+        --studio-fg: var(--dsw-alias-label-primary, CanvasText);
+        --studio-caption: var(--dsw-alias-label-caption, GrayText);
+        --studio-hover: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,.12));
+        --studio-paper: var(--dsw-alias-bg-base, Canvas);
+        --studio-line: var(--dsw-alias-border-l1, rgba(128,128,128,.22));
+        min-width: 54px; max-width: 100%; font-size: 13px; text-align: left;
+      }
+      .wk-studio .wk-trigger, .wk-studio .wk-choice {
+        display: inline-flex; align-items: center; gap: 4px; box-sizing: border-box;
+        border: none; background: transparent; color: var(--studio-fg);
+        border-radius: var(--dsw-radius-sm, 6px); cursor: pointer;
+        font: inherit; font-size: 13px; line-height: 20px; font-weight: 500;
+        min-width: 0; min-height: 28px; padding: 0 8px;
+      }
+      .wk-studio .wk-trigger { max-width: min(100%, 240px); white-space: nowrap; vertical-align: middle }
+      .wk-studio .wk-trigger span { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+      .wk-studio .wk-trigger svg { flex: none }
+      .wk-studio .wk-trigger svg:last-child, .wk-studio .wk-choice small { color: var(--studio-caption) }
+      .wk-studio .wk-trigger[aria-expanded=true], .wk-studio .wk-choice[aria-pressed=true],
+      .wk-studio .wk-choice:focus-visible { background: var(--studio-hover) }
+      @media (hover: hover) {
+        .wk-studio .wk-trigger:hover, .wk-studio .wk-choice:enabled:hover { background: var(--studio-hover) }
+      }
+      .wk-studio dialog { accent-color: var(--studio-fg); box-sizing: border-box; white-space: normal }
+      .wk-studio dialog input, .wk-studio dialog select { box-sizing: border-box }
+      .wk-studio dialog select, .wk-studio dialog option { background: var(--studio-paper); color: var(--studio-fg) }
+      .wk-studio .wk-browser { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 10px; min-width: 0 }
+      .wk-studio .wk-nav { border-right: 1px solid var(--studio-line); padding-right: 10px }
+      .wk-studio .wk-choice {
+        width: 100%; justify-content: space-between; text-align: left;
+        padding: 6px 9px; margin-bottom: 2px; font-weight: 400; white-space: normal;
+      }
+      .wk-studio .wk-choice:disabled { cursor: default }
+      .wk-studio .wk-choice:disabled[aria-pressed=false] { opacity: .55 }
+      .wk-studio .wk-choice small { display: block; font-size: 12px; line-height: 16px; margin-top: 2px }
+      .wk-studio .wk-items { min-width: 0; overflow-y: auto; max-height: min(34vh, 320px); padding: 3px }
+      .wk-studio .wk-note { color: var(--studio-caption); font-size: 12px; padding: 3px 9px 6px }
+      @media (max-width: 540px) {
+        .wk-studio .wk-browser { grid-template-columns: minmax(0, 1fr) }
+        .wk-studio .wk-nav { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); border: none; padding: 0 }
+        .wk-studio .wk-nav .wk-choice { justify-content: center; padding: 5px 2px; flex-wrap: wrap }
+      }
+    `
+    function glyph(kind) {
+      const size = kind === 'chevron' ? 14 : 16
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      }, h('path', { d: {
+        studio: 'M8 1.5 15 5 8 8.5 1 5Z M1 8l7 3.5L15 8 M1 11l7 3.5 7-3.5',
+        chevron: 'M3.5 6 8 10.5 12.5 6',
+        check: 'M2.5 8.5 6 12l7.5-8',
+      }[kind] }))
+    }
+
+    function AssetPicker({ view, selected, choose, busy }) {
+      const [query, search] = useState('')
+      const [category, pick] = useState('')
+      const types = ['Agent', 'Context', 'Skill', 'Workflow', 'MCP']
+      const groups = new Map(types.map((t) => [t, view.assets.filter((a) => a.type === t)]))
+      groups.set('已选', selected)
+      const active = new Set(selected.map((a) => a.id))
+      const required = new Set(view.required)
+      const current = category || types.find((t) => groups.get(t).length) || '已选'
+      const term = query.trim().toLowerCase()
+      const items = term
+        ? view.assets.filter((a) => [a.type, a.name, a.folder].some(
+            (s) => s && String(s).toLowerCase().includes(term),
+          ))
+        : groups.get(current)
+      const mixed = term || current === '已选'
+      const note = term ? '搜索结果 · ' + items.length
+        : current === '已选' ? '当前会话已选'
+          : current + (['Agent', 'Workflow'].includes(current) ? ' · 单选' : ' · 多选')
+      return h('div', { style: grid },
+        h('input', {
+          type: 'search', style: field, value: query, placeholder: '搜索全部资产的名称、目录或类型',
+          'aria-label': '搜索全部资产', onChange: (e) => search(e.target.value),
+        }),
+        h('div', { className: 'wk-browser' },
+          h('nav', { className: 'wk-nav', 'aria-label': '资产分类' },
+            ...Array.from(groups, ([type, group]) => h('button', {
+              key: type, type: 'button', className: 'wk-choice', 'aria-pressed': !term && current === type,
+              onClick: () => { pick(type); search('') },
+            }, type, h('small', null, group.length))),
+          ),
+          h('div', { style: { minWidth: 0 } },
+            h('div', { className: 'wk-note', 'aria-live': 'polite' }, note),
+            h('div', { className: 'wk-items', key: term || current },
+              !items.length && h('div', { className: 'wk-note' },
+                term ? '未找到匹配的资产' : current === '已选' ? '暂未选择资产' : '此分类暂无资产'),
+              ...items.map((a) => {
+                const locked = a.type === 'Agent' && (view.preset?.locked || !view.preset?.available)
+                const status = required.has(a.id) ? (a.type === 'MCP' ? '依赖' : '专家必需')
+                  : a.auto ? (view.excluded?.includes(a.id) ? '默认已关' : '项目默认')
+                    : locked ? (view.preset?.locked ? '本会话已锁定' : '当前预设不可选') : ''
+                const detail = [mixed && a.type, a.folder, status].filter(Boolean).join(' · ')
+                return h('button', {
+                  type: 'button', key: a.id, className: 'wk-choice', 'aria-pressed': active.has(a.id),
+                  title: [a.folder, a.id].filter(Boolean).join(' / '),
+                  disabled: busy || required.has(a.id) || locked,
+                  onClick: () => choose(a),
+                }, h('span', { style: { minWidth: 0, overflowWrap: 'anywhere' } },
+                  a.name, detail && h('small', null, detail)),
+                  active.has(a.id) && h('span', { style: { display: 'flex', flex: 'none' } }, glyph('check')))
+              }),
+            ),
+          ),
+        ),
+      )
+    }
+
+    function Studio({ sessionId, host }) {
       const [view, set] = useState(null),
         [open, toggle] = useState(false),
         [busy, lock] = useState(false),
         [error, fail] = useState('')
-      const [q, search] = useState('')
       const preset = view?.preset
       const modal = useRef(null),
         requestId = useRef(0)
@@ -355,9 +469,6 @@ window.__ModuleLoader__.load({
           set(v)
           if (action === 'list' || action === 'project' || action === 'remember') rememberSet(v.remember)
           if (v.warning) fail(v.warning)
-          if (action === 'project') {
-            search('')
-          }
         } catch (e) {
           if (seq === requestId.current) fail(e.message)
         } finally {
@@ -371,7 +482,8 @@ window.__ModuleLoader__.load({
       const assets = view?.assets || [],
         ids = view?.ids || [],
         excluded = view?.excluded || []
-      const selected = assets.filter((a) => ids.includes(a.id) || view.linked?.includes(a.id))
+      const activeIds = new Set([...ids, ...(view?.linked || [])])
+      const selected = assets.filter((a) => activeIds.has(a.id))
       const agent = selected.find((a) => a.type === 'Agent')
       function choose(a) {
         if (a.auto) {
@@ -417,39 +529,34 @@ window.__ModuleLoader__.load({
           lock(false)
         }
       }
-      const title = view?.name
-        ? view.name +
-          ' · v' +
-          view.revision +
-          (selected.length && !compact ? ' / ' + selected.map((a) => a.name).join('、') : '')
-        : 'DSH Studio'
       const project = view?.project || '',
         projects = view?.projects || []
       const bind = (id) => act('project', { project: id, remember })
       const latest = projects.find((a) => a.id === project)?.published
       return h(
         'div',
-        { style: { fontSize: 13, textAlign: 'left', maxWidth: '100%' } },
-        button(
-          title + ' ▾',
-          () => {
+        { className: 'wk-studio' },
+        h('style', null, studioStyles),
+        h('button', {
+          type: 'button', className: 'wk-trigger', 'aria-haspopup': 'dialog',
+          'aria-expanded': open, 'aria-label': 'DSH Studio',
+          onClick: () => {
             modal.current.showModal()
             toggle(true)
             act('list')
           },
-          false,
-          !!project,
-        ),
+        }, glyph('studio'), h('span', null, 'DSH Studio'), glyph('chevron')),
         h(
           'dialog',
           {
             ref: modal,
+            'aria-label': 'DSH Studio',
             onClose: () => toggle(false),
             style: {
               margin: 'auto',
               padding: 0,
-              color: 'CanvasText',
-              background: 'Canvas',
+              color: 'var(--studio-fg)',
+              background: 'var(--studio-paper)',
               width: 'min(640px,92vw)',
               maxHeight: '83vh',
               border: '1px solid #8886',
@@ -472,7 +579,7 @@ window.__ModuleLoader__.load({
                     top: 0,
                     zIndex: 1,
                     padding: '8px 0',
-                    background: 'Canvas',
+                    background: 'var(--studio-paper)',
                     justifyContent: 'space-between',
                   },
                 },
@@ -488,7 +595,7 @@ window.__ModuleLoader__.load({
                     h(
                       'select',
                       {
-                        style: field,
+                        style: { ...field, background: 'var(--studio-paper)' },
                         value: project,
                         disabled: busy || (preset?.locked && !!agent),
                         'aria-label': '选择项目',
@@ -514,7 +621,7 @@ window.__ModuleLoader__.load({
                             ...grid,
                             gap: 4,
                             padding: '10px 13px',
-                            background: '#67869912',
+                            background: 'var(--studio-hover)',
                             borderRadius: 9,
                           },
                         },
@@ -545,14 +652,14 @@ window.__ModuleLoader__.load({
                           ),
                         !!view.skillNames?.length &&
                           h(
-                            'small',
+                            'details',
                             { style: { overflowWrap: 'anywhere' } },
-                            '已挂载技能 · ' +
-                              view.skillNames
+                            h('summary', { style: { cursor: 'pointer' } }, '已挂载技能 · ' + view.skillNames.length + ' 项'),
+                            h('small', null, view.skillNames
                                 .map((name) =>
                                   view.slashNames?.includes(name) ? '/' + name : name + '（不可手动调用）',
                                 )
-                                .join('、'),
+                                .join('、')),
                           ),
                         h('small', null, '当前目录 · ' + (preset.cwd || '未知')),
                         !preset.consistent &&
@@ -629,56 +736,7 @@ window.__ModuleLoader__.load({
                               busy || !selected.length,
                             ),
                           ),
-                          h('input', {
-                            type: 'search',
-                            style: field,
-                            value: q,
-                            placeholder: '搜索名称或目录',
-                            onChange: (e) => search(e.target.value),
-                          }),
-                          ...['Agent', 'Workflow', 'Context', 'Skill', 'MCP'].map((t) => {
-                            const items = assets.filter(
-                              (a) =>
-                                a.type === t && (a.name + a.folder).toLowerCase().includes(q.toLowerCase()),
-                            )
-                            return items.length
-                              ? h(
-                                  'div',
-                                  { key: t, style: row },
-                                  h(
-                                    'b',
-                                    { style: { minWidth: 70 } },
-                                    t + (['Agent', 'Workflow'].includes(t) ? ' · 单选' : ' · 多选'),
-                                  ),
-                                  ...items.map((a) =>
-                                    h(
-                                      'span',
-                                      { key: a.id, title: a.folder + ' / ' + a.id },
-                                      button(
-                                        (items.some((b) => a.name === b.name && a.id !== b.id)
-                                          ? a.folder + ' / '
-                                          : '') +
-                                          a.name +
-                                          (view.required.includes(a.id)
-                                            ? a.type === 'MCP'
-                                              ? ' · 依赖'
-                                              : ' · 专家必需'
-                                            : a.auto
-                                              ? excluded.includes(a.id)
-                                                ? ' · 默认已关'
-                                                : ' · 项目默认'
-                                              : ''),
-                                        () => choose(a),
-                                        busy ||
-                                          view.required.includes(a.id) ||
-                                          (a.type === 'Agent' && (preset.locked || !preset.available)),
-                                        ids.includes(a.id) || view.linked.includes(a.id),
-                                      ),
-                                    ),
-                                  ),
-                                )
-                              : null
-                          }),
+                          h(AssetPicker, { key: project + ':' + view.revision, view, selected, choose, busy }),
                           !!view.mcps?.length &&
                             h(
                               'section',
@@ -786,7 +844,6 @@ window.__ModuleLoader__.load({
                 host: ctx,
                 key: props.sessionId,
                 sessionId: props.sessionId,
-                compact: name.includes('header'),
               }),
             ),
           )
