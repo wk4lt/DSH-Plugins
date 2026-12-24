@@ -1,4 +1,15 @@
-# dsh-remote 0.1.18 验证记录
+# dsh-remote 0.1.19 安装回归
+
+在 Linux、Node.js 24、DSH 0.2.2-rc.5 和 pnpm 11.25.0 下验证。使用隔离的 DSH_HOME 和本地测试镜像，未访问公司内网，也未操作 Windows Desktop 用户配置。
+
+- 在临时 profile 中构造旧版 ssh2 的 link 记录和对应链接，复现 keyParser.js 导入时找不到 asn1。
+- 通过 DSH CLI 的桌面配置管理入口在测试 profile 中从新路径执行 add，保留原锁文件交给 pnpm 正常更新。安装后的依赖记录包含 asn1 0.2.6 和 bcrypt-pbkdf 1.0.2，Remote 入口和机器列表处理器可用。
+- 同一路径覆盖旧版再 add 时曾保留 0.1.18 副本。只 remove Remote 后再 add，确认版本为 0.1.19，原 profile 的锁文件无需手工删除。
+- 使用本地测试 npm 镜像和独立的空 pnpm store，验证从镜像获取 21 个外部包，其中包含 asn1 与 bcrypt-pbkdf，无需向镜像请求 ssh2。
+- 使用临时 DSH Web profile 启动真实 Web 服务，GET /dsh-remote/machines 返回 HTTP 200。另一次在独立测试目录以 React 18.3.1 和安装后的运行依赖执行 node --test --test-concurrency=1 test/*.test.js，32 项全部通过。
+- 在 Windows 上验收时请完全退出 Desktop，在独立目录解压并运行 README 中的命令。重启后核对插件版本和远程服务器列表。
+
+## 历史记录（0.1.18）
 
 本次基线为 DSH Web 0.2.2-rc.5、Node.js 24 和 Linux。没有连接用户的内网服务器，也未在 Windows Desktop 上实测。
 

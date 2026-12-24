@@ -1,6 +1,6 @@
 import { binaryChannel } from './binary-channel.js'
 // Persistent SSH/SFTP connection pool (one identity → one live client).
-import ssh2 from 'ssh2'
+import ssh2 from '../vendor/ssh2/lib/index.js'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import path from 'node:path'

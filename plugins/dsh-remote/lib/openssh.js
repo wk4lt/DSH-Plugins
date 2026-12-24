@@ -76,9 +76,7 @@ let SftpEngine = null
 export function loadSftpEngine() {
   if (SftpEngine) return SftpEngine
   try {
-    const entry = require_.resolve('ssh2')
-    const sftpPath = entry.replace(/lib[\\/]index\.js$/, 'lib/protocol/SFTP.js')
-    SftpEngine = require_(sftpPath).SFTP
+    SftpEngine = require_('../vendor/ssh2/lib/protocol/SFTP.js').SFTP
   } catch (err) {
     throw new Error("system-OpenSSH backend could not load ssh2's SFTP engine: " + ((err && err.message) || err))
   }

@@ -22,7 +22,7 @@
 //   · `exec` answers from a small command table + an `onExec` hook, so a test that
 //     needs `ls`/`git` output supplies it explicitly instead of guessing.
 import net from 'node:net'
-import ssh2 from 'ssh2'
+import ssh2 from '../../vendor/ssh2/lib/index.js'
 import { posix } from 'node:path'
 
 const { Server, utils } = ssh2

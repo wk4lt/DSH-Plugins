@@ -6,8 +6,8 @@ import { test } from 'node:test'
 
 const require = createRequire(import.meta.url)
 
-test('installed ssh2 is the documented JS-only vendor copy without build hooks or binaries', () => {
-  const manifestPath = require.resolve('ssh2/package.json')
+test('bundled ssh2 is the documented JS-only vendor copy without build hooks or binaries', () => {
+  const manifestPath = require.resolve('../vendor/ssh2/package.json')
   const root = path.dirname(manifestPath)
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
   assert.equal(manifest.name, 'ssh2')
@@ -27,8 +27,21 @@ test('installed ssh2 is the documented JS-only vendor copy without build hooks o
     }
   }
   checkTree(root)
-  assert.equal(typeof require('ssh2').Client, 'function')
-  const crypto = require('ssh2/lib/protocol/crypto.js')
+  assert.equal(typeof require('../vendor/ssh2/lib/index.js').Client, 'function')
+  const crypto = require('../vendor/ssh2/lib/protocol/crypto.js')
   assert.equal(crypto.bindingAvailable, false)
   assert.equal(Object.keys(crypto.CIPHER_INFO).length, 23)
+})
+
+test('the plugin owns the SSH dependencies without a nested file or link dependency', async () => {
+  const pkg = require('../package.json')
+  assert.equal(pkg.dependencies.ssh2, undefined)
+  const fromParser = createRequire(require.resolve('../vendor/ssh2/lib/protocol/keyParser.js'))
+  for (const name of Object.keys(require('../vendor/ssh2/package.json').dependencies)) {
+    assert.match(pkg.dependencies[name], /^\d+\.\d+\.\d+$/)
+    assert.equal(fromParser.resolve(name), require.resolve(name))
+  }
+  const { loadSftpEngine } = await import('../lib/openssh.js')
+  assert.equal(loadSftpEngine(), require('../vendor/ssh2/lib/protocol/SFTP.js').SFTP)
+  await import('../lib/index.js')
 })

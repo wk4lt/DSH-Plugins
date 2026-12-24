@@ -18,6 +18,10 @@ The following are omitted:
 
 There are no install or postinstall hooks. `ssh2` automatically falls back when its optional native binding is absent. Encryption uses Node's built-in OpenSSL; the upstream JavaScript/WebAssembly implementation handles Poly1305. SSH and SFTP functionality remains available, with potentially lower throughput for bulk transfers than the native acceleration path.
 
+## Plugin integration since Remote 0.1.19
+
+The plugin loads this directory by relative path for both the SSH client and the OpenSSH SFTP engine. The plugin package declares asn1 and bcrypt-pbkdf directly so that its installer does not need to resolve a nested local package. The upstream manifest stays here for provenance and CommonJS resolution. When updating ssh2, check its runtime dependencies against the plugin manifest and run test/vendored-ssh2.test.js.
+
 ## Upgrading
 
 1. In a new temporary directory, fetch the intended upstream version using `npm pack ssh2@<version>` and extract it, or run `pnpm add ssh2@<version> --ignore-scripts`.

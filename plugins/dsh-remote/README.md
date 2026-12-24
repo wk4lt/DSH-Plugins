@@ -1,4 +1,4 @@
-# DSH 远程工作区 0.1.18
+# DSH 远程工作区 0.1.19
 
 适配 DSH **0.2.2-rc.5**。有目录映射时，DSH 工作区、会话初始目录和文件夹选择器使用真实的本地镜像路径。使用前请阅读[覆盖规则](#工作区全量传输)。
 
@@ -19,27 +19,33 @@ dsh web
 
 ### Windows 桌面版和内网镜像
 
-完全退出 DSH Desktop 后，在最新源码的仓库根目录用桌面版注册的 `dsh` 命令安装。首次安装只运行第二条命令。升级时请依次运行两条命令。浏览器版使用 `--profile web`。
+完全退出 DSH Desktop。请用桌面版注册的 `dsh`，在包含 `plugins/dsh-remote/package.json` 的目录运行。浏览器版使用 `--profile web`。
+
+**首次安装或从新目录升级**　把 ZIP 解压到新的版本目录并保留该目录。已配置公司 npm 镜像时，沿用原命令即可。
 
 ```powershell
-dsh plugin --profile desktop remove @wk4lt/dsh-remote
-dsh plugin --profile desktop add 'file:./plugins/dsh-remote'
+dsh plugin --profile desktop add file:./plugins/dsh-remote
 ```
 
-如需指定内网 npm 镜像，将下面的地址替换成实际地址，用以下命令代替上面的安装命令。
+如果需要临时指定镜像，把示例地址换成公司实际地址。
 
 ```powershell
 $Registry = 'https://npm-mirror.example.internal/'
-dsh plugin --profile desktop add 'file:./plugins/dsh-remote' --registry $Registry
+dsh plugin --profile desktop add file:./plugins/dsh-remote --registry $Registry
 ```
 
-源码可以直接从 ZIP 解压使用。保留 `file:` 前缀，profile 安装器会安装插件的运行依赖。裸目录路径默认会创建 `link:`，此时依赖必须已经安装在源码目录里。
+**原路径覆盖升级**　如果你直接替换了原目录中的文件或使用了 `git pull`，pnpm 可能保留已安装的旧副本。此时只卸载并重装 Remote。无需清空 profile、删除 pnpm-lock.yaml 或手工修改 node_modules。
 
-**从旧版升级**时，`git pull` 只更新源码目录，通过 `file:` 安装到 profile 的副本需要重装。重新打开 DSH 后，在插件详情确认 `@wk4lt/dsh-remote` 为 `0.1.18`，远程会话顶部的主机标记菜单应显示「全量下载」和「全量上传」。
+```powershell
+dsh plugin --profile desktop remove @wk4lt/dsh-remote
+if ($LASTEXITCODE -eq 0) {
+    dsh plugin --profile desktop add file:./plugins/dsh-remote
+}
+```
 
-插件随包提供裁剪后的 `ssh2@1.17.0`，不包含原生加速模块或安装构建脚本，无需批准 pnpm 构建脚本。加密使用 Node 内置 OpenSSL，Poly1305 使用上游 JavaScript/WebAssembly 实现；SSH/SFTP 功能完整，大批量传输可能略慢于原生加速版本。来源、裁剪内容和升级流程见 [vendor/ssh2/VENDOR.md](vendor/ssh2/VENDOR.md)。
+**验证安装**　重新启动 DSH Desktop，核对插件详情为 `@wk4lt/dsh-remote 0.1.19`，并打开「设置 → 远程工作区」检查服务器列表。若仍提示找不到 `asn1`，先检查实际加载的插件版本和安装路径。若安装时报告包不存在，请检查镜像是否包含 `asn1@0.2.6`、`bcrypt-pbkdf@1.0.2` 及其依赖 `safer-buffer`、`tweetnacl`。请保留命令中的 `file:` 前缀。
 
-从安装包升级时请先解压，进入含 `dsh-remote` 子目录的文件夹，在该目录执行上述 remove 命令和 `dsh plugin --profile desktop add 'file:./dsh-remote'`。安装器需要能访问配置的 npm 源或已缓存的依赖。
+**依赖变化**　0.1.19 通过相对路径加载随包的 `ssh2@1.17.0`。内置 SSH 和系统 OpenSSH 的 SFTP 引擎共用该副本。插件直接声明上述两个运行依赖，避免通过嵌套的 `file:./vendor/ssh2` 或 `link:` 解析。沿用镜像配置，无需安装全局依赖或批准原生构建脚本。详见 [vendor/ssh2/VENDOR.md](vendor/ssh2/VENDOR.md)。
 
 **已有映射**　原有会话仍保留创建时的工作目录。升级后请在「添加工作区 → 远程」选择「远程机器」，再从「目录映射」中选择已保存的映射，确认本地路径后点击「设为远程工作区」，在该工作区新建会话。无需删除旧工作区、手工移动文件或重新下载。
 
@@ -98,7 +104,7 @@ Windows 本地无需安装 Python、Tar 或 rsync。远端助手随 SSH 命令�
 
 1. 遇到 `Failed to fetch`，先重新打开原会话的主机菜单查询任务。状态未知时先核对目标端文件，再决定是否重传。界面请求失败不能证明远端没写入。
 2. 若一直显示 SFTP，在远端执行 `python3 -I -c 'import gzip, tarfile, sys; print(sys.version)'`，确认版本和模块可用。检查账号是否只允许 SFTP，或登录脚本是否向标准输出打印欢迎消息。
-3. 旧版若出现 `transfer: not a regular file or directory: runtime/bin/python`，请确认插件详情中的版本已更新到 0.1.18。无需删除远程链接。
+3. 旧版若出现 `transfer: not a regular file or directory: runtime/bin/python`，请确认插件详情中的版本已更新到 0.1.19。无需删除远程链接。
 4. 若显示解包失败，检查当前文件的类型、目标目录写权限、剩余空间，以及 Windows 是否有同名文件被占用。快传开始后发生错误不会自动用 SFTP 再覆盖一遍。
 5. 日志和反馈请包含插件版本、DSH 版本、后端种类、方向、面板传输方式和失败阶段。请去掉密码、密钥和真实主机信息。
 
