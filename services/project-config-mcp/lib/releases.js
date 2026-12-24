@@ -79,6 +79,9 @@ export function history(dir, id, prepare) {
     const info = annotation(input)
     const revision = (previous?.revision || 0) + 1
     const archives = []
+    const directories = source
+      ? source.directories || []
+      : db.assets.filter((a) => a.directory).map((a) => a.id)
     let assets
     if (source) {
       check(source.revision !== previous.revision, '当前版本无需回滚', 409)
@@ -108,7 +111,7 @@ export function history(dir, id, prepare) {
     // latest.json is the public commit point. Never distribute admin notes or ZIP keys.
     atomic(
       file(revision),
-      JSON.stringify({ ...manifest, ...info, archives, edit: 0, from: source?.revision }),
+      JSON.stringify({ ...manifest, ...info, archives, directories, edit: 0, from: source?.revision }),
     )
     atomic(latest, JSON.stringify(manifest))
     return manifest
@@ -122,6 +125,12 @@ export function history(dir, id, prepare) {
         const text = new TextDecoder('utf-8', { fatal: true }).decode(raw)
         const content = text.trim()
         if (!restore) return { ...base, content, entry, files }
+        if (r.directories?.includes(id)) {
+          return {
+            ...base, content, paths: files.map((f) => f.path),
+            directory: files.map((f) => objects.get(f).toString('base64')),
+          }
+        }
         const original = r.archives?.find((f) => f.id === id)
         if (!original && files.length === 1 && entry === 'SKILL.md' && Buffer.from(text).equals(raw))
           return { ...base, content: text }

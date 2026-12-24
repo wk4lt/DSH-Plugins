@@ -6,7 +6,7 @@ import { parse } from 'yaml'
 import { probeAccess } from './probe.js'
 import { data, validate, endpoint } from './assets.js'
 import { history, read, atomic, check } from './releases.js'
-import { unpack } from './packages.js'
+import { folderFiles, unpack } from './packages.js'
 
 const idPattern = /^[a-f0-9-]{36}$/
 function details({ name, summary = '' }) {
@@ -34,16 +34,18 @@ function prepare(assets, put) {
         ),
       }
     }
-    const pkg = a.zip
-      ? unpack(a.zip)
-      : { content, entry: 'SKILL.md', files: new Map([['SKILL.md', Buffer.from(content)]]) }
+    const pkg = a.directory
+      ? folderFiles(a)
+      : a.zip
+        ? unpack(a.zip)
+        : { content, entry: 'SKILL.md', files: new Map([['SKILL.md', Buffer.from(content)]]) }
     check(
       pkg.content === content &&
         (!a.zip || JSON.stringify([...pkg.files.keys()]) === JSON.stringify(a.paths)),
-      'Skill 预览内容与原包不符',
+      'Skill 预览内容与原始文件不符',
     )
     for (const b of pkg.files.values()) total += b.length
-    check(total <= 128 * 1024 * 1024, '单项目技能解压后总量上限为 128 MiB')
+    check(total <= 128 * 1024 * 1024, '单项目技能文件总量上限为 128 MiB')
     // Distribute metadata for native discovery without fetching the skill body.
     const text = content.trim()
     const hasHeader = /^---[ \t]*\r?\n/.test(text)
@@ -191,7 +193,7 @@ export function studioApi({ dataDir, account, readToken }) {
         } else if (!key) {
           if (!op) return send({ ...p.current(), published: m?.revision || 0, publishedDraft: m?.draft || 0 })
           if (op === 'sample') return send({ version: 2, assets: data })
-          if (op === 'releases') return send({ releases: p.list().map(({ archives, ...r }) => r) })
+          if (op === 'releases') return send({ releases: p.list().map(({ archives, directories, ...r }) => r) })
         }
         return send({ error: '项目尚未发布或地址无效' }, 404)
       }

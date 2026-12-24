@@ -93,7 +93,7 @@ export function validate(db) {
   for (const a of db) {
     const keys = {
       Context: ['auto'],
-      Skill: ['zip', 'paths', 'mcpKeys'],
+      Skill: ['zip', 'directory', 'paths', 'mcpKeys'],
       MCP: ['key', 'url'],
       Agent: ['contexts', 'skills', 'mcps'],
       Workflow: ['steps'],
@@ -121,7 +121,11 @@ export function validate(db) {
       endpoint(a.url)
     }
     if (a.type === 'Context' && 'auto' in a) check(typeof a.auto === 'boolean', '默认加载开关无效')
-    if (a.type === 'Skill' && ('zip' in a || 'paths' in a))
+    if (a.type === 'Skill' && 'directory' in a) {
+      check(!('zip' in a) && Array.isArray(a.directory) && a.directory.length > 0 &&
+        a.directory.length <= 2048 && list(a.paths) && a.paths.length === a.directory.length,
+        'Skill 文件夹需包含 1 到 2048 个文件，且不能同时提供 ZIP')
+    } else if (a.type === 'Skill' && ('zip' in a || 'paths' in a))
       check(
         str(a.zip) &&
           /^[A-Za-z0-9+/]+={0,2}$/.test(a.zip) &&

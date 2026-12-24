@@ -1742,3 +1742,19 @@ body.locked #panel {
 #passwordForm { display: grid; max-width: 390px; gap: 12px; margin-top: 18px; }
 #passwordForm small { color: var(--text-muted); }
 #passwordForm button { justify-self: start; }
+
+.folderStart { padding: 6px 0 10px; }
+.folderStart h3 { margin: 0; }
+.folderStart p { color: var(--text-muted); }
+.folderReview {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin-top: 15px; padding: 14px 16px; background: #f1f8f6; border-radius: 10px;
+}
+.folderReview small { display: block; margin-top: 4px; }
+#modal .folderReview button { flex-shrink: 0; }
+#modal .folderReview button:disabled { opacity: .65; cursor: wait; }
+
+.tree details details { margin-left: 14px; }
+.tree summary { cursor: pointer; }
+.tree .leaf { white-space: normal; overflow-wrap: anywhere; }
+#dirStatus { overflow-wrap: anywhere; }

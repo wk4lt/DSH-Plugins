@@ -6,7 +6,7 @@
 | --- | --- |
 | [DSH Studio 插件](plugins/software-workflow) | 按会话选择 Workflow、Agent、Skill、Context 和 MCP，使用原生待办和 `/` 技能菜单。 |
 | [远程工作区](plugins/dsh-remote) | 映射本地与 SSH 目录，支持后台全量上传、下载、取消及进度恢复。 |
-| [DSH Studio 后台](services/project-config-mcp) | 管理项目草稿和 MCP 服务、复制关联资产、预览 Skill ZIP，发布、对比、恢复和回滚项目版本。 |
+| [DSH Studio 后台](services/project-config-mcp) | 管理项目草稿和 MCP 服务、复制关联资产、导入和预览 Skill 文件夹或 ZIP，发布、对比、恢复和回滚项目版本。 |
 
 ## DSH Studio 插件 1.3.0-alpha.10
 
@@ -14,9 +14,13 @@
 
 新会话和会话顶栏固定显示「DSH Studio」，入口沿用原生 Preset 样式。打开后按分类浏览，或按名称、目录、类型跨分类搜索。「已选」列出当前会话选择和自动挂载的依赖。仅需更新插件，后台和 Remote 可保持原版本。
 
-适配 DSH `0.2.2-rc.5`，配套项目服务 `1.3.0-alpha.5` 和 Remote `0.1.19`，建议使用 Node.js 24。项目修改先保存为草稿，发布后才对插件可见。
+适配 DSH `0.2.2-rc.5`，配套项目服务 `1.3.0-alpha.6` 和 Remote `0.1.19`，建议使用 Node.js 24。项目修改先保存为草稿，发布后才对插件可见。
 
 技能沿用 `SKILL.md` 中的名称，例如 `/executing-plans`。后台「版本管理」可编辑版本名称和发布说明、比较任意两个版本、恢复到草稿、回滚和删除历史版本。详见[版本管理与存储](services/project-config-mcp/README.md#版本管理)。
+
+**后台 1.3.0-alpha.6**　打开「Skill → 上传文件夹」，选择直接包含 `SKILL.md` 的目录。先在浏览器核对文件树，再确认上传到草稿。脚本和参考文件按原相对路径保存，同名更新保留 Agent 引用。原 ZIP 上传入口继续可用。已安装 alpha.10 的客户端无需更新。
+
+[下载 DSH-Studio-Server-1.3.0-alpha.6.zip](downloads/DSH-Studio-Server-1.3.0-alpha.6.zip?raw=true) · [文件夹上传与升级说明](services/project-config-mcp/README.md#上传-skill-文件夹)
 
 **后台 1.3.0-alpha.5**　新增 admin 管理员登录，所有管理操作均由服务端校验会话。登录后，在网页首次测试时确认地址，或前往「系统设置 → MCP 测试地址」管理授权。无需逐个配置环境变量，已装 alpha.8 的客户端无需更新。详见[后台连接测试](services/project-config-mcp/README.md#后台连接测试)。
 
@@ -55,7 +59,7 @@ dsh web
 ### 第一次使用
 
 1. 在后台创建项目。名称必填，简介只用于识别项目。无需填写用户本地目录或 SSH 路径。
-2. 在空项目的「项目概览 → 导入资产」选择 [gateway-demo.json](examples/gateway-demo.json)，确认后点击「发布版本」。导入会替换当前项目的全部草稿资产。单独上传 Skill 时，在 Skill 页面拖入 [cpp-code-review.zip](examples/cpp-code-review.zip)，可预览 Markdown、脚本和模板。
+2. 在空项目的「项目概览 → 导入资产」选择 [gateway-demo.json](examples/gateway-demo.json)，确认后点击「发布版本」。导入会替换当前项目的全部草稿资产。单独上传 Skill 时，可选择文件夹，也可在 Skill 页面拖入 [cpp-code-review.zip](examples/cpp-code-review.zip)，可预览 Markdown、脚本和模板。
 3. 在 DSH 会话打开 Studio 菜单并选择项目。Workflow 和 Agent 各可选一项，Skill、Context 和 MCP 可以多选，也可单独选择任意一类。选专家前请使用尚未发送消息的标准或 PTC 会话。新对话可以记住工作区的项目，各对话独立绑定版本与选择。
 4. 选择示例中的「C++ 开发专家」，勾选「开发者模式 · 查看上下文拼接」。发送前看「注入预览」，发送后在会话顶栏的「DSH Studio」菜单查看「最近回调」。在「轨迹 → 初始系统提示词」查看专家原文，在「上下文」查看项目资料和原生 `<available_skills>` 技能目录。DSH 通过 `skill` 按需加载技能正文。
 

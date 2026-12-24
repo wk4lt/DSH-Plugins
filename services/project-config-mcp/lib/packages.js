@@ -7,6 +7,46 @@ function check(ok) {
 }
 const decode = (b) => new TextDecoder('utf-8', { fatal: true }).decode(b)
 
+// Browser directory paths include the selected root. Keep paths as catalog
+// labels only. The object store never resolves these against local disk.
+export function folderFiles({ paths, directory }) {
+  const files = new Map(), names = new Set(paths)
+  let root, entry, total = 0
+  for (const [i, path] of paths.entries()) {
+    if (typeof path !== 'string' || path.length >= 512 || /[\\:\x00-\x1f\x7f]/.test(path))
+      throw Error('Skill 文件路径无效')
+    const parts = path.split('/')
+    if (parts.length < 2 || parts.some((p) => !p.trim() || p === '.' || p === '..'))
+      throw Error('请使用从 Skill 文件夹开始的相对路径')
+    root ??= parts[0]
+    if (parts[0] !== root) throw Error('每次只能上传一个 Skill 文件夹')
+    if (parts.at(-1) === 'SKILL.md') {
+      if (parts.length !== 2 || entry) throw Error('只允许在所选文件夹根目录放置一个 SKILL.md')
+      entry = path
+    }
+    if (files.has(path)) throw Error('文件路径重复或与目录冲突')
+    for (let j = path.indexOf('/'); j >= 0; j = path.indexOf('/', j + 1)) {
+      const parent = path.slice(0, j)
+      if (names.has(parent)) throw Error('文件和目录同名')
+    }
+    const encoded = directory[i]
+    if (typeof encoded !== 'string' || encoded.length > 4 * Math.ceil(16 * 1024 * 1024 / 3))
+      throw Error('文件格式无效或单文件超过 16 MiB')
+    const bytes = Buffer.from(encoded, 'base64')
+    if (bytes.toString('base64') !== encoded) throw Error('文件内容格式错误')
+    total += bytes.length
+    if (total > 16 * 1024 * 1024) throw Error('Skill 文件夹合计不能超过 16 MiB')
+    files.set(path, bytes)
+  }
+  if (!entry) throw Error('所选文件夹根目录缺少 SKILL.md')
+  const raw = files.get(entry)
+  if (raw.length > 450000) throw Error('SKILL.md 不能超过 450000 字节')
+  let content
+  try { content = decode(raw).trim() } catch { throw Error('SKILL.md 必须是 UTF-8 文本') }
+  if (!content || raw.includes(0)) throw Error('SKILL.md 必须是非空的 UTF-8 文本')
+  return { files, entry, content }
+}
+
 // Never write archive paths to the filesystem. All storage keys are digests.
 export function unpack(zip) {
   const b = Buffer.from(zip, 'base64'),

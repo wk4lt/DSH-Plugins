@@ -450,7 +450,7 @@ function render() {
     (published ? '已发布 v' + published : '未发布') +
     '</small>' +
     (filter === 'Skill'
-      ? '<a href="#skill-preview" class="btn btn-secondary">预览示例包</a><button class="btn btn-secondary" onclick="uploadSkill()">上传 Skill ZIP</button>'
+      ? '<a href="#skill-preview" class="btn btn-secondary">预览示例包</a><button class="btn btn-secondary" onclick="uploadSkill()">上传 Skill ZIP</button><button class="btn btn-secondary" onclick="pickDirectory()">上传文件夹</button><input type="file" id="skillDirectory" webkitdirectory multiple hidden onchange="previewDirectory(this)">'
       : '<button class="btn btn-ghost" onclick="guide()">导入</button><button class="btn btn-ghost" onclick="download()">导出</button><button class="btn btn-secondary" onclick="choose(filter)">新增 ' +
         filter +
         '</button>') +
@@ -554,7 +554,9 @@ function changeSet(arr, el) {
 }
 function editor() {
   let a = draft
-  if (filter === 'Skill' && !get(a.id)) return skillZone()
+  if (filter === 'Skill' && !get(a.id))
+    return '<div class="folderStart"><h3>从文件夹添加 Skill</h3><p>选择包含 SKILL.md 的目录，核对脚本和参考文件后再上传。</p>' +
+      btn('选择文件夹', 'pickDirectory()', 'green', 'folder') + '</div>' + skillZone()
   const uses = db.filter(
     (x) =>
       x.steps?.some((s) => s.agent === a.id) ||
@@ -571,10 +573,10 @@ function editor() {
       '</h2><small>' +
       esc(folder(a.folder)) +
       '</small>' +
-      (a.zip
+      (a.zip || a.directory
         ? '<div class="row skillActions">' +
           btn('预览文件 · ' + a.paths.length, 'previewStored()', 'green', 'file') +
-          btn('下载原始 ZIP', 'downloadSkill()', '', 'down') +
+          (a.zip ? btn('下载原始 ZIP', 'downloadSkill()', '', 'down') : '<small>来源 · 文件夹</small>') +
           '</div>'
         : '') +
       (a.mcpKeys?.length
@@ -877,26 +879,112 @@ async function readSkill(file, target) {
     paths.every((p) => p.startsWith(root)) && new Set(paths).size === paths.length,
     '请检查是否有多个 Skill 或重复文件',
   )
-  const meta = content.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)?.[1]
-  const name =
-    meta
-      ?.match(/^name:[ \t]*(.+)$/m)?.[1]
-      .trim()
-      .replace(/^['"]|['"]$/g, '') ||
-    root.slice(0, -1) ||
-    file.name.slice(0, -4)
+  return { ...skillItem(content, root.slice(0, -1) || file.name.slice(0, -4), paths), zip: encodeFile(raw) }
+}
+function encodeFile(raw) {
   let binary = ''
   for (let i = 0; i < raw.length; i += 8192) binary += String.fromCharCode(...raw.subarray(i, i + 8192))
+  return btoa(binary)
+}
+function skillItem(content, fallback, paths) {
+  const meta = content.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)?.[1]
+  const name = meta?.match(/^name:[ \t]*(.+)$/m)?.[1].trim().replace(/^['"]|['"]$/g, '') || fallback
   return {
-    type: 'Skill',
-    name,
-    content,
-    paths,
-    zip: btoa(binary),
-    folder: '默认',
-    id:
-      'skill-' +
-      Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join(''),
+    type: 'Skill', name, content, paths, folder: '默认',
+    id: 'skill-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join(''),
+  }
+}
+function pickDirectory() {
+  const input = $('skillDirectory')
+  if (!('webkitdirectory' in input)) return toast('当前浏览器不支持文件夹选择，请使用 Chrome 或 Edge。', 'error')
+  input.click()
+}
+function directoryText(raw) {
+  if (raw.length > 450000) throw Error('文件超过 450000 字节，无法在线预览')
+  if (raw.includes(0)) throw Error('二进制文件不支持在线预览')
+  return new TextDecoder('utf-8', { fatal: true }).decode(raw)
+}
+async function readDirectory(files, status) {
+  if (!files.length || files.length > 2048) throw Error('请选择含 1 到 2048 个文件的 Skill 文件夹')
+  const root = files[0].webkitRelativePath.split('/')[0]
+  const paths = files.map((f) => f.webkitRelativePath)
+  if (!root || paths.some((p) => !p.startsWith(root + '/') || p.length >= 512 ||
+      /[\\:\x00-\x1f\x7f]/.test(p) || p.split('/').some((part) => !part.trim() || part === '.' || part === '..')))
+    throw Error('请只选择一个 Skill 文件夹，并检查文件路径')
+  if (new Set(paths).size !== files.length) throw Error('文件路径重复')
+  const entry = paths.indexOf(root + '/SKILL.md')
+  if (entry < 0) throw Error('请直接选择包含 SKILL.md 的文件夹，入口文件必须位于根目录。')
+  if (paths.some((p, i) => i !== entry && p.endsWith('/SKILL.md')))
+    throw Error('检测到多个 SKILL.md，请每次选择一个 Skill')
+  if (files.reduce((n, f) => n + f.size, 0) > 16 * 1024 * 1024) throw Error('文件夹总大小不能超过 16 MiB')
+  const directory = []
+  let content
+  for (const [i, f] of files.entries()) {
+    if (!status.isConnected || !$('modal').open) return
+    status.textContent = '正在本地读取 ' + (i + 1) + ' / ' + files.length + ' · ' + paths[i]
+    const bytes = new Uint8Array(await f.arrayBuffer())
+    if (i === entry) {
+      try { content = directoryText(bytes).trim() }
+      catch { throw Error('SKILL.md 必须是可读取的 UTF-8 文本，最大 450000 字节。') }
+      if (!content) throw Error('SKILL.md 正文不能为空')
+    }
+    directory.push(encodeFile(bytes))
+  }
+  return { ...skillItem(content, root, paths), directory }
+}
+async function previewDirectory(input) {
+  const files = Array.from(input.files)
+  input.value = ''
+  if (!files.length) return
+  show(head('本地预览') + '<p id="dirStatus" role="status"></p>')
+  const status = $('dirStatus')
+  try {
+    const item = await readDirectory(files, status)
+    if (!item || !status.isConnected || !$('modal').open) return
+    const matches = by('Skill').filter((a) => a.name === item.name)
+    if (matches.length > 1) throw Error('项目中有多个同名 Skill，请先核对名称，再上传文件夹。')
+    const prior = matches[0]
+    const note = prior ? '同名更新会替换该 Skill 的全部文件，保留已有引用。' : '保存后写入项目草稿，发布后客户端可见。'
+    show(head('核对 Skill 文件夹') +
+      '<div class="folderReview"><div><b>本地预览 · 尚未上传</b><small>' + note +
+      '请确认文件均可入库，且不含密钥。</small></div><button id="confirmFolder" class="green" type="button">' +
+      (prior ? '确认更新草稿' : '确认上传到草稿') + '</button></div><div id="stored"></div>')
+    mountPack(item, $('stored'))
+    const button = $('confirmFolder')
+    button.onclick = async () => {
+      if (button.disabled) return
+      button.disabled = true
+      const close = $('modal').querySelector('button')
+      close.disabled = true
+      button.textContent = '正在保存…'
+      try { await saveSkill(item, prior, button) }
+      catch (err) { if (button.isConnected) toast(err.message, 'error') }
+      finally {
+        close.disabled = false
+        button.disabled = false
+        button.textContent = prior ? '确认更新草稿' : '确认上传到草稿'
+      }
+    }
+  } catch (err) {
+    if (status.isConnected) status.textContent = err.message
+    else if ($('modal').open) toast(err.message, 'error')
+  }
+}
+async function saveSkill(item, prior, owner) {
+  if (prior) {
+    item.id = prior.id
+    item.folder = prior.folder
+  }
+  const x = await api('assets', {
+    revision: rev,
+    assets: prior ? db.map((a) => (a === prior ? item : a)) : [...db, item],
+  })
+  db = x.assets
+  rev = x.revision
+  if (owner.isConnected && admin()) {
+    dismiss()
+    choose('Skill', item.id, true)
+    toast('Skill 草稿已保存', 'success')
   }
 }
 async function dropSkill(e, zone) {
@@ -911,22 +999,9 @@ async function dropSkill(e, zone) {
     const item = await readSkill(files.length === 1 ? files[0] : null)
     if (!zone.isConnected || zone.closest('dialog:not([open])')) return
     const prior = by('Skill').find((a) => a.name === item.name)
-    if (prior) {
-      if (!confirm('更新同名 Skill 的草稿？将保留现有引用。')) return
-      item.id = prior.id
-      item.folder = prior.folder
-    }
+    if (prior && !confirm('更新同名 Skill 的草稿？将保留现有引用。')) return
     status.textContent = '正在保存…'
-    const x = await api('assets', {
-      revision: rev,
-      assets: prior ? db.map((a) => (a === prior ? item : a)) : [...db, item],
-    })
-    db = x.assets
-    rev = x.revision
-    if (zone.isConnected && admin()) {
-      dismiss()
-      choose('Skill', item.id, true)
-    }
+    await saveSkill(item, prior, zone)
   } catch (err) {
     status.textContent = err instanceof RangeError ? 'ZIP 已损坏或格式不支持' : err.message
   } finally {
@@ -999,52 +1074,59 @@ function previewStored() {
   mountPack(draft, $('stored'))
 }
 function mountPack(item, host) {
-  const file = zipFile(item.zip)
+  const file = item.zip ? zipFile(item.zip) : null
+  const size = file ? file.size : item.directory.reduce((n, s) =>
+    n + s.length / 4 * 3 - (s.endsWith('==') ? 2 : s.endsWith('=') ? 1 : 0), 0)
   const entry = item.paths.find((p) => /^(?:[^/]+\/)?SKILL\.md$/.test(p))
   const root = entry?.slice(0, -8) || ''
-  const tree = new Map()
+  const branch = () => ({ folders: new Map(), leaves: [] })
+  const tree = branch()
   item.paths.forEach((p, i) => {
     const local = p.startsWith(root) ? p.slice(root.length) : p
-    const dir = local.split('/').slice(0, -1).join('/')
-    if (!tree.has(dir)) tree.set(dir, [])
-    tree
-      .get(dir)
-      .push(
-        '<button class="leaf" data-i="' +
-          i +
-          '" onclick="readEntry(' +
-          i +
-          ')">' +
-          ic(/\.(py|js|sh|json)$/i.test(local) ? 'code' : 'file') +
-          esc(local.split('/').pop()) +
-          '</button>',
-      )
-  })
-  const paths = [...tree.entries()]
-    .sort(([a], [b]) => (a ? (b ? 0 : 1) : -1))
-    .map(([name, items]) =>
-      name
-        ? '<details open><summary>' +
-          ic('folder') +
-          ' ' +
-          esc(name) +
-          '</summary>' +
-          items.join('') +
-          '</details>'
-        : items.join(''),
+    const parts = local.split('/')
+    const name = parts.pop()
+    let node = tree
+    for (const part of parts) {
+      if (!node.folders.has(part)) node.folders.set(part, branch())
+      node = node.folders.get(part)
+    }
+    node.leaves.push(
+      '<button class="leaf" data-i="' +
+        i +
+        '" onclick="readEntry(' +
+        i +
+        ')">' +
+        ic(/\.(py|js|sh|json)$/i.test(local) ? 'code' : 'file') +
+        esc(name) +
+        '</button>',
     )
-    .join('')
+  })
+  function treeHtml(node, depth = 0) {
+    let html = node.leaves.join('')
+    for (let [name, child] of node.folders) {
+      // Compact chains while keeping sibling directories independently collapsible.
+      while (!child.leaves.length && child.folders.size === 1) {
+        const [part, next] = child.folders.entries().next().value
+        name += '/' + part
+        child = next
+      }
+      html += '<details' + (depth < 2 ? ' open' : '') + '><summary>' + ic('folder') +
+        ' ' + esc(name) + '</summary>' + treeHtml(child, depth + 1) + '</details>'
+    }
+    return html
+  }
   host.innerHTML =
     '<div class="row between packHead"><div><h2>' +
     esc(item.name) +
     '</h2><small>' +
     item.paths.length +
     ' 个文件 · ' +
-    (file.size / 1024).toFixed(1) +
+    (size / 1024).toFixed(1) +
     ' KB · 只读预览，脚本不会运行</small></div>' +
-    btn('下载 ZIP', 'downloadSkill(pack.item)', '', 'down') +
-    '</div><div class="browser"><div class="tree"><small>包内文件</small>' +
-    paths +
+    (file ? btn('下载 ZIP', 'downloadSkill(pack.item)', '', 'down') : '') +
+    '</div><div class="browser"><div class="tree"><small>' +
+    (file ? '包内文件' : esc(root)) + '</small>' +
+    treeHtml(tree) +
     '</div><div class="reader"><div class="row between fileBar"><b id="filename"></b><div class="row" id="switch"></div></div><div id="pageText"></div></div></div>'
   pack = { item, file }
   readEntry(Math.max(0, item.paths.indexOf(entry)))
@@ -1056,10 +1138,15 @@ async function readEntry(i) {
     out = $('pageText')
   document.querySelectorAll('.leaf').forEach((b) => b.classList.toggle('active', Number(b.dataset.i) === i))
   $('filename').textContent = p.split('/').pop()
+  $('filename').title = p
   $('switch').innerHTML = ''
   out.textContent = '正在读取…'
   try {
-    const text = await readSkill(pack.file, p)
+    if (!pack.file && pack.item.directory[i].length > 600000)
+      throw Error('文件超过 450000 字节，无法在线预览')
+    const text = pack.file
+      ? await readSkill(pack.file, p)
+      : directoryText(Uint8Array.from(atob(pack.item.directory[i]), (c) => c.charCodeAt(0)))
     if (seq !== reading || !out.isConnected) return
     const paint = (raw) => {
       $('switch').innerHTML = md
@@ -1075,7 +1162,13 @@ async function readEntry(i) {
     paint(!md)
   } catch (err) {
     if (seq === reading)
-      out.textContent = err instanceof TypeError ? '仅支持 UTF-8 文本，请下载原包查看。' : err.message
+      out.textContent = err instanceof TypeError ? '仅支持预览 UTF-8 文本。' : err.message
   }
 }
+$('modal').addEventListener('cancel', (event) => {
+  if ($('stored') || $('dirStatus')) {
+    event.preventDefault()
+    if (!$('confirmFolder')?.disabled) dismiss()
+  }
+})
 bootstrap().catch((e) => showLogin(e.message))
