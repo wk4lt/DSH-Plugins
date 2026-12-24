@@ -96,3 +96,21 @@ test('multi-select and project default exclusions retain their original payloads
   nav('Context');rows()[0].props.onClick()
   assert.deepEqual(calls.at(-1).excluded,['1'])
 })
+
+test('Skill hints in categories, search, dependencies and selected rows do not select or fetch',async()=>{
+  const {nav,rows,search,view,calls,picker}=await setup()
+  const description='核对字段与 XML 定义。'
+  view.assets[2].description=description
+  const before=calls.length
+  nav('Skill')
+  assert.equal(rows()[0].props['aria-description'],description)
+  assert.equal(rows()[0].props.disabled,true)
+  assert.equal(rows()[1].props['aria-description'],'该技能暂未提供描述。')
+  assert.equal(find(picker(),'wk-skill-row').props.title,description)
+  search('item-2')
+  assert.equal(rows()[0].props['aria-description'],description)
+  nav('已选')
+  assert.equal(rows()[2].props['aria-description'],description)
+  assert.equal(rows()[0].props.title,'POTB / 0')
+  assert.equal(calls.length,before)
+})

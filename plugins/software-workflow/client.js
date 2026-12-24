@@ -353,6 +353,14 @@ window.__ModuleLoader__.load({
       .wk-studio .wk-choice:disabled[aria-pressed=false] { opacity: .55 }
       .wk-studio .wk-choice small { display: block; font-size: 12px; line-height: 16px; margin-top: 2px }
       .wk-studio .wk-items { min-width: 0; overflow-y: auto; max-height: min(34vh, 320px); padding: 3px }
+      .wk-studio .wk-skill-row button:disabled { pointer-events: none }
+      .wk-studio .wk-skill-tip {
+        position: fixed; inset: auto; margin: 0; box-sizing: border-box; pointer-events: none;
+        width: max-content; max-width: min(360px, 100vw - 24px); padding: 10px 13px;
+        border: 1px solid var(--studio-line); border-radius: var(--dsw-radius-md, 9px);
+        background: var(--studio-paper); color: var(--studio-fg); box-shadow: 0 4px 20px #0002;
+        white-space: normal; overflow-wrap: anywhere; font: inherit; line-height: 1.6;
+      }
       .wk-studio .wk-note { color: var(--studio-caption); font-size: 12px; padding: 3px 9px 6px }
       @media (max-width: 540px) {
         .wk-studio .wk-browser { grid-template-columns: minmax(0, 1fr) }
@@ -372,6 +380,64 @@ window.__ModuleLoader__.load({
       }[kind] }))
     }
 
+    // One top-layer hint for the whole picker, outside the scrolling list.
+    function useSkillHint(view, category, term) {
+      const tip = useRef(null)
+      const timer = useRef(null)
+      const supported = typeof HTMLElement !== 'undefined' && 'showPopover' in HTMLElement.prototype
+      function hide() {
+        clearTimeout(timer.current)
+        timer.current = null
+        if (tip.current?.matches(':popover-open')) tip.current.hidePopover()
+      }
+      useEffect(() => {
+        if (!supported) return
+        function escape(e) {
+          if (e.key === 'Escape' && tip.current?.matches(':popover-open')) {
+            e.preventDefault()
+            hide()
+          }
+        }
+        window.addEventListener('scroll', hide, true)
+        window.addEventListener('resize', hide)
+        window.addEventListener('keydown', escape, true)
+        return () => {
+          hide()
+          window.removeEventListener('scroll', hide, true)
+          window.removeEventListener('resize', hide)
+          window.removeEventListener('keydown', escape, true)
+        }
+      }, [view, category, term])
+      function show(anchor, description) {
+        hide()
+        timer.current = setTimeout(() => {
+          const el = tip.current
+          if (!el?.isConnected || !anchor.isConnected) return
+          el.textContent = description
+          el.showPopover()
+          const rect = anchor.getBoundingClientRect()
+          const above = rect.top - 18
+          const below = window.innerHeight - rect.bottom - 18
+          el.style.maxHeight = Math.max(above, below, 40) + 'px'
+          el.style.left = Math.max(12, Math.min(rect.left, window.innerWidth - el.offsetWidth - 12)) + 'px'
+          const down = below >= el.offsetHeight || below >= above
+          el.style.top = (down ? rect.bottom + 6 : rect.top - el.offsetHeight - 6) + 'px'
+        }, 350)
+      }
+      return {
+        element: supported && h('div', { className: 'wk-skill-tip', role: 'tooltip', popover: 'manual', ref: tip }),
+        wrap(id, description, button) {
+          if (!supported) return h('div', { key: id, className: 'wk-skill-row', title: description }, button)
+          return h('div', {
+            key: id, className: 'wk-skill-row',
+            onMouseEnter: (e) => show(e.currentTarget, description),
+            onFocus: (e) => { if (e.target.matches(':focus-visible')) show(e.currentTarget, description) },
+            onMouseLeave: hide, onBlur: hide, onPointerDown: hide,
+          }, button)
+        },
+      }
+    }
+
     function AssetPicker({ view, selected, choose, busy }) {
       const [query, search] = useState('')
       const [category, pick] = useState('')
@@ -382,6 +448,7 @@ window.__ModuleLoader__.load({
       const required = new Set(view.required)
       const current = category || types.find((t) => groups.get(t).length) || '已选'
       const term = query.trim().toLowerCase()
+      const hint = useSkillHint(view, current, term)
       const items = term
         ? view.assets.filter((a) => [a.type, a.name, a.folder].some(
             (s) => s && String(s).toLowerCase().includes(term),
@@ -392,6 +459,7 @@ window.__ModuleLoader__.load({
         : current === '已选' ? '当前会话已选'
           : current + (['Agent', 'Workflow'].includes(current) ? ' · 单选' : ' · 多选')
       return h('div', { style: grid },
+        hint.element,
         h('input', {
           type: 'search', style: field, value: query, placeholder: '搜索全部资产的名称、目录或类型',
           'aria-label': '搜索全部资产', onChange: (e) => search(e.target.value),
@@ -414,14 +482,17 @@ window.__ModuleLoader__.load({
                   : a.auto ? (view.excluded?.includes(a.id) ? '默认已关' : '项目默认')
                     : locked ? (view.preset?.locked ? '本会话已锁定' : '当前预设不可选') : ''
                 const detail = [mixed && a.type, a.folder, status].filter(Boolean).join(' · ')
-                return h('button', {
+                const description = a.type === 'Skill' ? a.description || '该技能暂未提供描述。' : undefined
+                const item = h('button', {
                   type: 'button', key: a.id, className: 'wk-choice', 'aria-pressed': active.has(a.id),
-                  title: [a.folder, a.id].filter(Boolean).join(' / '),
+                  title: description ? undefined : [a.folder, a.id].filter(Boolean).join(' / '),
+                  'aria-description': description,
                   disabled: busy || required.has(a.id) || locked,
                   onClick: () => choose(a),
                 }, h('span', { style: { minWidth: 0, overflowWrap: 'anywhere' } },
                   a.name, detail && h('small', null, detail)),
                   active.has(a.id) && h('span', { style: { display: 'flex', flex: 'none' } }, glyph('check')))
+                return description ? hint.wrap(a.id, description, item) : item
               }),
             ),
           ),

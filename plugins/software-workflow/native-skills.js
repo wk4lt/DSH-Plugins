@@ -12,16 +12,33 @@ export function skillInfo(a) {
   const folder = a.entry?.split('/').at(-2)
   const name = meta.name ?? [a.name, folder, a.id].find(validName)
   assert(validName(name), a.name + ' · 请在 SKILL.md 中设置小写字母、数字和短横线组成的 name')
-  const clean = (s) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '')
+  const description = cleanDescription(a, meta, name) ||
+    (a.name !== name && !generatedId.test(a.name) ? clean(a.name) : '按需加载技能说明。')
+  return { name, description, invocation }
+}
+
+const clean = (s) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '')
+function cleanDescription(a, meta, name) {
   let description = clean(meta.description ?? a.description)
   for (const title of new Set([clean(a.name), name])) {
     if (!title || !description.startsWith(title)) continue
     const tail = description.slice(title.length)
     if (!tail || /^\s*[·:：|–—]\s*|^\s+-\s+/.test(tail)) description = tail.replace(/^\s*[·:：|–—-]\s*/, '')
   }
-  if (!description)
-    description = a.name !== name && !generatedId.test(a.name) ? clean(a.name) : '按需加载技能说明。'
-  return { name, description, invocation }
+  return description
+}
+
+// Preview catalog metadata only. A broken, unselected Skill must not block the project.
+export function previewDescription(a) {
+  let meta = {}
+  try {
+    if (a.frontmatter) meta = parse(a.frontmatter, { maxAliasCount: 0, logLevel: 'error' }) ?? {}
+  } catch {
+    return ''
+  }
+  const value = cleanDescription(a, meta, clean(meta.name))
+  const chars = Array.from(value)
+  return chars.length > 360 ? chars.slice(0, 359).join('') + '…' : value
 }
 
 function flag(meta, key, fallback) {

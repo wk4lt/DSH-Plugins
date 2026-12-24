@@ -1,6 +1,6 @@
 import { resolveMcp } from './mcp.js'
 import { decodeFlow, instructions } from './workflow.js'
-import { skillInfo } from './native-skills.js'
+import { previewDescription, skillInfo } from './native-skills.js'
 import { assert } from './cache.js'
 
 function plan(snapshot, ids, excluded = []) {
@@ -52,6 +52,21 @@ function compose(selection, ids) {
     : ''
   return { ...selection, section, knowledge, blocks }
 }
+// Keep just the last verified catalog's UI fields. Re-selecting one item
+// should not parse the YAML headers of hundreds of unrelated skills again.
+let lastCatalog
+function pickerAssets(assets, sha) {
+  if (sha && lastCatalog?.sha === sha) return lastCatalog.items
+  const items = assets.map((a) => {
+    const { id, type, name, folder, auto } = a
+    const item = { id, type, name, folder, auto }
+    if (type === 'Skill') item.description = previewDescription(a)
+    return item
+  })
+  if (/^[0-9a-f]{64}$/.test(sha)) lastCatalog = { sha, items }
+  return items
+}
+
 // Both offline restore and online preparation use the same dependency walk.
 function* resolve(manifest, ids, excluded, restoring = false) {
   const db = JSON.parse(yield [manifest, '资产目录'])
@@ -81,7 +96,7 @@ function* resolve(manifest, ids, excluded, restoring = false) {
     ...compose(selected, ids),
     ids,
     legacy,
-    assets: db.assets.map(({ id, type, name, folder, auto }) => ({ id, type, name, folder, auto })),
+    assets: pickerAssets(db.assets, manifest.sha),
   }
 }
 export function restore(cache, s) {

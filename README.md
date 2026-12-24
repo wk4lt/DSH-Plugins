@@ -8,7 +8,9 @@
 | [远程工作区](plugins/dsh-remote) | 映射本地与 SSH 目录，支持后台全量上传、下载、取消及进度恢复。 |
 | [DSH Studio 后台](services/project-config-mcp) | 管理项目草稿和 MCP 服务、复制关联资产、预览 Skill ZIP，发布、对比、恢复和回滚项目版本。 |
 
-## DSH Studio 插件 1.3.0-alpha.9
+## DSH Studio 插件 1.3.0-alpha.10
+
+在 Skill 列表、搜索结果和「已选」中，鼠标停留约 350 毫秒或用键盘聚焦技能，即可预览 `SKILL.md` 的 `description`。移开鼠标或按 Esc 收起。预览使用项目目录中的描述，无需勾选技能或下载正文。
 
 新会话和会话顶栏固定显示「DSH Studio」，入口沿用原生 Preset 样式。打开后按分类浏览，或按名称、目录、类型跨分类搜索。「已选」列出当前会话选择和自动挂载的依赖。仅需更新插件，后台和 Remote 可保持原版本。
 
