@@ -14,7 +14,7 @@
 
 新会话和会话顶栏固定显示「DSH Studio」，入口沿用原生 Preset 样式。打开后按分类浏览，或按名称、目录、类型跨分类搜索。「已选」列出当前会话选择和自动挂载的依赖。仅需更新插件，后台和 Remote 可保持原版本。
 
-适配 DSH `0.2.2-rc.5`，配套项目服务 `1.3.0-alpha.6` 和 Remote `0.1.19`，建议使用 Node.js 24。项目修改先保存为草稿，发布后才对插件可见。
+适配 DSH `0.2.2-rc.5`，配套项目服务 `1.3.0-alpha.6` 和 Remote `0.1.20`，建议使用 Node.js 24。项目修改先保存为草稿，发布后才对插件可见。
 
 技能沿用 `SKILL.md` 中的名称，例如 `/executing-plans`。后台「版本管理」可编辑版本名称和发布说明、比较任意两个版本、恢复到草稿、回滚和删除历史版本。详见[版本管理与存储](services/project-config-mcp/README.md#版本管理)。
 
@@ -79,9 +79,11 @@ node services/project-config-mcp/server.js --data-dir /path/to/old-data
 
 迁移工具保留原文件，只导入草稿，同名项目跳过。原全局资产会放入「旧版资产 · 待分配」，可从目标项目复制所需内容及其依赖。请检查资料中的路径和敏感信息，再按项目分别发布。原插件连接信息默认处于关闭状态，升级后需重新启用并保存。
 
-## dsh-remote 0.1.19
+## dsh-remote 0.1.20
 
-[下载 dsh-remote-0.1.19.zip](downloads/dsh-remote-0.1.19.zip?raw=true) · [Windows 安装与升级说明](plugins/dsh-remote/README.md#安装)
+[下载 dsh-remote-0.1.20.zip](downloads/dsh-remote-0.1.20.zip?raw=true) · [Windows 安装与升级说明](plugins/dsh-remote/README.md#安装)
+
+服务器列表和编辑弹窗现在会显示 SSH 测试失败的具体原因。修改配置后，旧请求的结果不会覆盖新测试。在 better-sidebar 的远程工作区右键点击文件或目录，菜单会紧贴选中行，底部空间不足时向上展开。
 
 Remote 直接加载随包的 ssh2，并通过配置的 npm 镜像安装 `asn1` 和 `bcrypt-pbkdf`，修复旧链接可能导致的启动失败。退出 Desktop 后，解压到新目录并在含 `plugins` 的目录执行以下命令。原路径覆盖升级时先移除旧版 Remote，无需删除整个 profile 的锁文件。
 

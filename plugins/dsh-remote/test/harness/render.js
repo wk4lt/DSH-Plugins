@@ -91,11 +91,13 @@ export function mountClient(opts = {}) {
   }
   const requireStub = (id) => {
     if (id === 'react') return React
+    if (id === 'react-dom' && opts.menu) return { createPortal: element => element }
     if (id === '@deepseek-ai/dsh-client-ui-primitives') {
       // The real package ships MarkdownText (used for remote .md rendering, issue
       // #74); the stub renders text inside a marker element so tests can tell a
       // rendered doc from a raw source wall.
       return {
+        Menu: opts.menu,
         relativeTime: () => ({ unit: 'now', n: 0 }),
         MarkdownText: (props) => React.createElement('div', { className: 'md-stub' }, props.text),
       }

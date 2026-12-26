@@ -59,7 +59,6 @@ window.__ModuleLoader__.load({
     //   FileTypeIcon — explorer/picker row glyphs ({kind:'folder'} for dirs,
     //     {path:name} for files; unknown extensions land on 'other').
     const Modal = (Primitives && typeof Primitives.Modal === 'function') ? Primitives.Modal : null
-    const HostMenu = (Primitives && typeof Primitives.Menu === 'function') ? Primitives.Menu : null
     const useModalLayerFn = (Primitives && typeof Primitives.useModalLayer === 'function') ? Primitives.useModalLayer : null
     const writeClipboardFn = (Primitives && typeof Primitives.writeClipboard === 'function') ? Primitives.writeClipboard : null
     const HostSegmentedTabs = (Primitives && typeof Primitives.SegmentedTabs === 'function') ? Primitives.SegmentedTabs : null
@@ -75,6 +74,8 @@ window.__ModuleLoader__.load({
     // module map; when it is not (older host, test harness), keep the inline
     // overlay rather than lose the dialog altogether.
     const ReactDOM = (() => { try { return require('react-dom') } catch { return null } })()
+    const HostMenu = typeof ReactDOM?.createPortal === 'function' && typeof Primitives?.Menu === 'function'
+      && (typeof CSS === 'undefined' || CSS.supports('anchor-name', '--remote-row')) ? Primitives.Menu : null
     const portalize = (element) => (
       ReactDOM && typeof ReactDOM.createPortal === 'function'
         && typeof document !== 'undefined' && document.body
@@ -1128,6 +1129,24 @@ window.__ModuleLoader__.load({
       return result.data.mapping
     }
 
+    // A completed HTTP probe can report a failed SSH connection with status 200.
+    async function probeConnection(payload) {
+      const result = await api('POST', '/dsh-remote/test-connect', payload)
+      const detail = [result?.error, result?.message].find(value => typeof value === 'string' && value.trim())
+      if (result?.ok !== true || result.error ||
+          typeof result.host !== 'string' || !result.host.trim() ||
+          typeof result.user !== 'string' || !Number.isFinite(result.latencyMs) || result.latencyMs < 0) {
+        throw new Error(detail ? trHostError(detail) : '')
+      }
+      // System OpenSSH can select its own default login.
+      if (!result.user.trim()) return tr('settings.connOk')
+      return tr('settings.connOkWith', { user: result.user, host: result.host, latency: result.latencyMs, shell: '' })
+    }
+
+    function probeFailure(error) {
+      return [tr('settings.connFail'), error?.message].filter(Boolean).join(' · ')
+    }
+
     function RemoteWorkspacePage() {
       const [machines, setMachines] = React.useState([])
       const [mappings, setMappings] = React.useState([])
@@ -1139,6 +1158,7 @@ window.__ModuleLoader__.load({
       const [editMapping, setEditMapping] = React.useState(null)
       const [advOpen, setAdvOpen] = React.useState(false)
       const [busy, setBusy] = React.useState(false)
+      const probeSeq = React.useRef(0)
       const [tst, setTst] = React.useState('')
       const [msg, setMsg] = React.useState('')
       const [err, setErr] = React.useState('')
@@ -1190,8 +1210,14 @@ window.__ModuleLoader__.load({
           proxyPasswordSet: !!machine.proxy?.passwordSet,
         })
       }
-      const setF = key => event => setForm(previous => ({ ...previous, [key]: event.target.value }))
-      const setFb = key => event => setForm(previous => ({ ...previous, [key]: event.target.checked }))
+      const updateField = (key, value) => {
+        // A result for the previous host or credential no longer describes this form.
+        probeSeq.current++
+        if (tst) { setMsg(''); setErr(''); setTst('') }
+        setForm(previous => ({ ...previous, [key]: value }))
+      }
+      const setF = key => event => updateField(key, event.target.value)
+      const setFb = key => event => updateField(key, event.target.checked)
       const formPayload = () => {
         const { proxy, connected, ...fields } = form
         return {
@@ -1203,13 +1229,15 @@ window.__ModuleLoader__.load({
         }
       }
       const testConn = async () => {
+        const seq = ++probeSeq.current
         setTst('testing'); setErr(''); setMsg('')
         try {
-          const result = await api('POST', '/dsh-remote/test-connect', formPayload())
-          setTst('ok')
-          setMsg(tr('settings.connOkWith', { user: result.user, host: result.host, latency: result.latencyMs, shell: '' }))
+          const text = await probeConnection(formPayload())
+          if (seq !== probeSeq.current) return
+          setTst('ok'); setMsg(text)
         } catch (error) {
-          setTst('failing'); setErr(error.message)
+          if (seq !== probeSeq.current) return
+          setTst('failing'); setErr(probeFailure(error))
         }
       }
       const testServer = async machine => {
@@ -1217,19 +1245,20 @@ window.__ModuleLoader__.load({
         const setResult = value => setRowState(previous => ({ ...previous, [key]: value }))
         setResult({ busy: true })
         try {
-          const result = await api('POST', '/dsh-remote/test-connect', {
+          const text = await probeConnection({
             id: machine.id, host: machine.host, port: machine.port,
             username: machine.username,
           })
-          setResult({ text: tr('settings.connOkWith', { user: result.user, host: result.host, latency: result.latencyMs, shell: '' }) })
+          setResult({ text })
         } catch (error) {
-          setResult({ text: error.message, failed: true })
+          setResult({ text: probeFailure(error), failed: true })
         }
       }
       const saveServer = async () => {
         setBusy(true); setErr('')
         try {
           const result = await api('POST', '/dsh-remote/machines', { ...formPayload(), action: form.id ? 'update' : 'add' })
+          if (form.id) setRowState(previous => ({ ...previous, [form.id]: undefined }))
           setForm(null)
           await refresh()
           if (result.warning === 'secret-store-refused' || result.warning === 'secret-store-failed') {
@@ -1356,10 +1385,10 @@ window.__ModuleLoader__.load({
                 h('span', { title: address, style: { ...ellipsisStyle, fontFamily: 'monospace' } }, address),
                 machine.useSshConfig ? h('span', { style: { fontSize: 11, color: T.warn, overflowWrap: 'anywhere' } }, tr('settings.sshImportRequired')) : null),
               h('div', { style: { display: 'flex', gap: 8, whiteSpace: 'nowrap' } },
-                settingsButton(tr('settings.edit'), () => showServer(machine), busy),
+                settingsButton(tr('settings.edit'), () => showServer(machine), busy || result?.busy),
                 settingsButton(result?.busy ? tr('settings.testing') : tr('settings.testConn'), () => testServer(machine), busy || result?.busy || machine.useSshConfig),
                 machine.id ? settingsButton(tr('settings.delete'), () => removeServer(machine), busy || refreshing || result?.busy) : null),
-              result?.text ? h('span', { role: 'status', style: { gridColumn: '1 / -1', overflowWrap: 'anywhere', color: result.failed ? T.danger : T.ok } }, result.text) : null)
+              result?.text ? h('span', { role: result.failed ? 'alert' : 'status', style: { gridColumn: '1 / -1', overflowWrap: 'anywhere', color: result.failed ? T.danger : T.ok } }, result.text) : null)
           }) : h('p', null, tr('mapping.noServers'))),
         h('section', { style: boxS, 'aria-label': tr('mapping.title') },
           h('h3', { style: { margin: '0 0 8px' } }, tr('mapping.title')),
@@ -2670,7 +2699,8 @@ window.__ModuleLoader__.load({
       const [receipt, setReceipt] = React.useState('')
       const transfer = useTransfer()
       const [picker, setPicker] = React.useState(false)
-      const [menu, setMenu] = React.useState(null) // { x, y, path, isDir, name }
+      const [menu, setMenu] = React.useState(null) // { row, path, isDir, name }
+      const menuAnchor = React.useRef(null)
       const [rootOpen, setRootOpen] = React.useState(true) // first level expanded by default
       const [hoverPath, setHoverPath] = React.useState('') // row hover highlight
       /** Row whose path was just copied — shows a brief「已复制」label. */
@@ -2816,16 +2846,27 @@ window.__ModuleLoader__.load({
         if (id === 'rename') { setNamePrompt({ kind: 'rename', path: m.path, name: m.name }); return }
         if (id === 'delete') { confirmUi.ask(tr('explorer.deleteConfirm', { path: m.path })).then((ok) => { if (ok) doFs('remove', { path: m.path }, true) }) }
       }
-      // ── Context-menu portal: append to document.body so the sidebar's
-      //    overflow/transform cannot clip it. Pure DOM, no React portal needed.
-      //    Only the FALLBACK when the host ships no Menu primitive: the main
-      //    path renders HostMenu (anchored, body-portaled, keyboard-navigable).
+      // The native menu owns dismissal except when the row moves. Older hosts
+      // use a DOM overlay outside the sidebar's scrolling container.
       React.useEffect(() => {
-        if (!menu || HostMenu) return
+        if (!menu) return
+        if (HostMenu) {
+          const dismiss = e => {
+            // A scroll that brought the row into view can arrive after contextmenu.
+            if (e.type === 'resize' || menu.row.getBoundingClientRect().top !== menu.top) setMenu(null)
+          }
+          window.addEventListener('scroll', dismiss, true)
+          window.addEventListener('resize', dismiss)
+          return () => {
+            window.removeEventListener('scroll', dismiss, true)
+            window.removeEventListener('resize', dismiss)
+          }
+        }
         const host = document.createElement('div')
         host.style.cssText = 'position:fixed;z-index:999999;pointer-events:auto'
         const box = document.createElement('div')
-        box.style.cssText = 'position:fixed;left:' + menu.x + 'px;top:' + menu.y + 'px;z-index:999999;background:var(--dsw-alias-bg-overlay,#1f1f23);border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.5));border-radius:8px;padding:4px;box-shadow:0 8px 24px rgba(0,0,0,0.4);min-width:170px;font-family:system-ui,sans-serif;color:var(--dsw-alias-label-primary,#e4e4e7)'
+        box.setAttribute('data-remote-menu', '')
+        box.style.cssText = 'position:fixed;box-sizing:border-box;max-height:calc(100vh - 16px);overflow:auto;z-index:999999;background:var(--dsw-alias-bg-overlay,#1f1f23);border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,0.5));border-radius:8px;padding:4px;box-shadow:0 8px 24px rgba(0,0,0,0.4);min-width:170px;font-family:system-ui,sans-serif;color:var(--dsw-alias-label-primary,#e4e4e7)'
         const mkItem = (label, danger, fn) => {
           const d = document.createElement('div')
           d.textContent = label
@@ -2843,10 +2884,31 @@ window.__ModuleLoader__.load({
         box.appendChild(mkItem(menu.isDir ? tr('explorer.menuDeleteDir') : tr('explorer.menuDelete'), true, () => runMenuAction('delete', menu)))
         host.appendChild(box)
         document.body.appendChild(host)
-        const close = (e) => { if (!box.contains(e.target)) { setMenu(null) } }
-        // Delay adding listener so the same mousedown that opened the menu doesn't close it
-        const tid = setTimeout(() => document.addEventListener('mousedown', close), 0)
-        return () => { clearTimeout(tid); document.removeEventListener('mousedown', close); host.remove() }
+        const position = () => {
+          const row = menu.row
+          if (!row.isConnected) { setMenu(null); return }
+          const rect = row.getBoundingClientRect()
+          const left = Math.min(menu.x, window.innerWidth - box.offsetWidth - 8)
+          const below = rect.bottom + 4
+          const maxTop = window.innerHeight - box.offsetHeight - 8
+          const top = below <= maxTop ? below : rect.top - box.offsetHeight - 4
+          box.style.left = Math.max(8, left) + 'px'
+          box.style.top = Math.max(8, top) + 'px'
+        }
+        position()
+        const outside = e => { if (!box.contains(e.target)) setMenu(null) }
+        const escape = e => { if (e.key === 'Escape') setMenu(null) }
+        document.addEventListener('mousedown', outside, true)
+        document.addEventListener('keydown', escape)
+        window.addEventListener('resize', position)
+        window.addEventListener('scroll', position, true)
+        return () => {
+          document.removeEventListener('mousedown', outside, true)
+          document.removeEventListener('keydown', escape)
+          window.removeEventListener('resize', position)
+          window.removeEventListener('scroll', position, true)
+          host.remove()
+        }
         // confirmUi.ask is stable (useCallback); depending on the wrapper object
         // would rebuild the menu DOM on every render.
       }, [menu, confirmUi.ask])
@@ -2895,13 +2957,11 @@ window.__ModuleLoader__.load({
 
       const onCtx = (e, path, isDir, name) => {
         e.preventDefault(); e.stopPropagation()
-        setMenu({ x: e.clientX, y: e.clientY, path, isDir, name })
+        // Capture the row synchronously. The event target can be its icon or label.
+        const row = e.currentTarget
+        const rect = row.getBoundingClientRect()
+        setMenu({ row, x: e.clientX || rect.left, top: rect.top, height: rect.height, path, isDir, name })
       }
-      const ctxItem = (label, danger, fn) => React.createElement('div', {
-        onClick: (e) => { e.stopPropagation(); setMenu(null); fn() },
-        className: 'dsh-rw-list-item',
-        style: { padding: '6px 10px', cursor: 'pointer', fontSize: 12, color: danger ? T.danger : T.label, borderRadius: 4, whiteSpace: 'nowrap' },
-      }, label)
 
       // The path shown by「复制相对地址」: relative to this session's remote
       // workspace root (mirror of the built-in local tree's cwd-relative copy).
@@ -3041,12 +3101,20 @@ window.__ModuleLoader__.load({
                 rootLevel && rootOpen ? renderLevel(root, 1) : null,
               ),
         ),
-        // context menu — host Menu primitive when available (anchored at the
-        // pointer, body-portaled), otherwise the DOM portal in the effect above
+        // Keep the anchor outside the scrolling, transformed sidebar. A row-height
+        // anchor lets rc.5 position the menu below the row or flip fully above it.
+        menu && HostMenu ? portalize(React.createElement('span', {
+          ref: menuAnchor, 'aria-hidden': true,
+          style: { position: 'fixed', pointerEvents: 'none', left: menu.x, top: menu.top, width: 0, height: menu.height },
+        })) : null,
         menu && HostMenu ? React.createElement(HostMenu, {
+          key: menu.path,
           open: true,
           portal: true,
-          getAnchorRect: () => ({ left: menu.x, top: menu.y, right: menu.x, bottom: menu.y, width: 0, height: 0 }),
+          contextual: true,
+          anchor: null,
+          anchorRef: menuAnchor,
+          returnFocus: () => menu.row,
           items: [
             { id: 'open', label: menu.isDir ? tr('explorer.menuExpand') : tr('explorer.menuOpen') },
             { id: 'download', label: tr('explorer.menuDownload') },
