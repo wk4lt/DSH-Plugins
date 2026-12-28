@@ -1,0 +1,9 @@
+{"id":"T01","split":"train","input":"分派任务，只回复 PROTO/XML/CODE 中的一项。为电机状态的消息定义增加返回值。","expected":"PROTO"}
+{"id":"T02","split":"train","input":"分派任务，只回复 PROTO/XML/CODE 中的一项。更新告警的配置映射文件。","expected":"XML"}
+{"id":"T03","split":"train","input":"分派任务，只回复 PROTO/XML/CODE 中的一项。修复采集线程退出逻辑。","expected":"CODE"}
+{"id":"T04","split":"train","input":"分派任务，只回复 PROTO/XML/CODE 中的一项。为位置消息预留字段编号。","expected":"PROTO"}
+{"id":"V01","split":"val","input":"分派任务，只回复 PROTO/XML/CODE 中的一项。增加运行模式的配置映射条目。","expected":"XML"}
+{"id":"V02","split":"val","input":"分派任务，只回复 PROTO/XML/CODE 中的一项。修正温度消息定义的类型。","expected":"PROTO"}
+{"id":"H01","split":"test","input":"分派任务，只回复 PROTO/XML/CODE 中的一项。检查计数器字段编号冲突。","expected":"PROTO"}
+{"id":"H02","split":"test","input":"分派任务，只回复 PROTO/XML/CODE 中的一项。调整设备地址的配置映射。","expected":"XML"}
+{"id":"H03","split":"test","input":"分派任务，只回复 PROTO/XML/CODE 中的一项。处理超时重试时的空指针。","expected":"CODE"}

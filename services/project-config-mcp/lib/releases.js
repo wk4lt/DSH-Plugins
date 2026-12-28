@@ -73,7 +73,7 @@ export function history(dir, id, prepare) {
     check(c.version === 2 && c.project === id && c.revision === r.revision, '版本目录不匹配')
     return c.assets
   }
-  function publish(db, input, source) {
+  function publish(db, input, source, detached = false) {
     const previous = read(latest)
     if (!source && previous?.draft === db.revision) return previous
     const info = annotation(input)
@@ -104,7 +104,7 @@ export function history(dir, id, prepare) {
       name,
       summary,
       revision,
-      draft: source ? null : db.revision,
+      draft: source || detached ? null : db.revision,
       time: Date.now(),
       ...objects.put(bytes),
     }
@@ -127,7 +127,9 @@ export function history(dir, id, prepare) {
         if (!restore) return { ...base, content, entry, files }
         if (r.directories?.includes(id)) {
           return {
-            ...base, content, paths: files.map((f) => f.path),
+            ...base,
+            content,
+            paths: files.map((f) => f.path),
             directory: files.map((f) => objects.get(f).toString('base64')),
           }
         }
@@ -165,5 +167,13 @@ export function history(dir, id, prepare) {
     for (const path of garbage) rmSync(path, { force: true })
     return { deleted: r.revision }
   }
-  return { latest, list, find, publish, snapshot, change }
+  return {
+    latest,
+    list,
+    find,
+    publish,
+    snapshot,
+    change,
+    hasAgent: (r, agent) => catalog(r).some((a) => a.type === 'Agent' && a.id === agent),
+  }
 }

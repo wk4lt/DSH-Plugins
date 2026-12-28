@@ -1,6 +1,6 @@
-# DSH Studio 项目服务 1.3.0-alpha.6
+# DSH Studio 项目服务 1.3.0-alpha.8
 
-配合 [DSH Studio 插件](../../plugins/software-workflow/README.md) 使用。旧项目 MCP 接口已移除，升级前请备份数据并阅读下面的迁移步骤。
+本版使用蓝白界面，更新了项目概览和训练中心。升级与配对请先阅读 [升级与使用.md](../升级与使用.md)。配合 [DSH Studio 插件](../../plugins/software-workflow/README.md) 使用。旧项目 MCP 接口已移除，升级前请备份数据并阅读下面的迁移步骤。
 
 使用 Node.js 24，源码部署先在本目录执行 `npm ci --omit=dev --ignore-scripts` 安装 YAML 解析器。离线服务 ZIP 已包含该依赖。执行 `node server.js` 启动。默认监听 `0.0.0.0:3900`。可以使用 HOST、PORT、DATA_DIR、ADMIN_TOKEN、READ_TOKEN，或命令行参数 --host、--port、--data-dir、--admin-token、--read-token。
 

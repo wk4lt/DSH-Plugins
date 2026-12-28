@@ -1,0 +1,4 @@
+{"id":"T-buffer","split":"train","group":"buffer","input":"请写 C++17 函数 bool fits(size_t offset, size_t length, size_t capacity) 判断缓冲区区间是否有效，允许末尾零长度。只输出函数体及签名，不读仓库。","reference":"bool fits(size_t o, size_t n, size_t cap) { return o <= cap && n <= cap - o; }","rubric":"各占一半。避免无符号加法回绕导致误判。正确处理起点超过容量、刚好到末尾和零长度。"}
+{"id":"T-packet","split":"train","group":"packet","input":"独立写 C++17 函数 size_t packets(size_t bytes, size_t payload)。payload 恒为正，返回容纳 bytes 所需的最少包数。不要调用工具。","rubric":"正确向上取整占一半，极大输入不溢出、零字节返回零占一半。"}
+{"id":"V-limit","split":"val","group":"limit","input":"写独立的 C++17 函数 bool over(uint32_t current,uint32_t increment,uint32_t limit)，判断数学和是否严格超过上限。不要调用工具。","rubric":"数学和超过 32 位范围仍正确占一半，刚好相等和 current 已超限都正确占一半。"}
+{"id":"H-window","split":"test","group":"window","input":"仅写 C++17 函数 uint32_t midpoint(uint32_t left,uint32_t right) 返回左右端点平均值向下取整，已知 left 不大于 right。不要调用工具。","rubric":"最大输入附近无溢出占一半，相等和相邻边界结果均正确占一半。"}

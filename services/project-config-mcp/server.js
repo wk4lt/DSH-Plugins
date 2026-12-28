@@ -111,6 +111,7 @@ export async function createProjectConfigServer({
     }
   })
 
+  server.once('close', studio.close)
   await new Promise((resolve, reject) => {
     server.once('error', reject)
     server.listen(port, host, () => {

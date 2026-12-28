@@ -1,0 +1,26 @@
+[
+  {
+    "id": "blocks",
+    "split": "train",
+    "group": "blocks",
+    "editable": [
+      "logic.cpp"
+    ]
+  },
+  {
+    "id": "clamp",
+    "split": "val",
+    "group": "clamp",
+    "editable": [
+      "logic.cpp"
+    ]
+  },
+  {
+    "id": "ticks",
+    "split": "test",
+    "group": "ticks",
+    "editable": [
+      "logic.cpp"
+    ]
+  }
+]

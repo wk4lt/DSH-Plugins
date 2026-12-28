@@ -8,11 +8,16 @@ const $ = (id) => document.getElementById(id),
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;')
 const icons = {
+  upRight:'M6 18 18 6M6 6h12v12', arrow:'M4 12h16m-7-7 7 7-7 7',
+  panel:'M3 4h18v16H3zM9 4v16', node:'M3 4h18v12H3z M7 21h10m-5-5v5',
+  split:'M3 3h18v18H3zM12 3v18', term:'M4 5l7 7-7 7M13 19h8',
+  edit:'M16 4l4 4-12 12-5 1 1-5zM13 7l4 4',
+  train: 'M3 3v18h18M6 15l5-6 4 3 6-8M16 4h5v5',
   plug: 'M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0zM12 18v4',
   logo: 'M2 7 12 2l10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5',
   plus: 'M12 4v16M4 12h16',
-  chat: 'M4 4h16v13H9l-5 4z',
-  work: 'M3 4h18v16H3zM3 9h18M9 9v11',
+  chat: 'M5 6h14q3 0 3 3v9q0 2-3 2H5q-3 0-3-2V9q0-3 3-3M12 6V2h-2M8 11v3M16 11v3M1 12v3M23 12v3',
+  work: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   box: 'M12 2 2 7v10l10 5 10-5V7zM2 7l10 5 10-5M12 12v10',
   tick: 'M4 12l5 5L20 6',
   file: 'M5 2h9l5 5v15H5zM14 2v6h5M9 12h6M9 16h5',
@@ -74,6 +79,7 @@ const show = (h) => {
 const head = (t) =>
   '<div class="row between"><h2>' + t + '</h2>' + btn('', 'dismiss()', 'flat', 'close', '关闭') + '</div>'
 function dismiss() {
+  if ($('tr-code')) $('tr-code').replaceChildren()
   if ($('stored')) {
     pack = null
     reading++
@@ -93,6 +99,7 @@ const areas = [
   ['Context', 'Context', 'file', '管理项目知识与开发规范'],
   ['Skill', 'Skill', 'box', '查看技能包、脚本和模板'],
   ['MCP', 'MCP', 'plug', '管理项目工具服务与连接地址'],
+  ['training','训练中心','train','配置 GEPA 任务，跟踪远程执行并审核 Agent 变更'],
   ['versions', '版本管理', 'refresh', '发布草稿、对比历史内容或恢复指定版本'],
   ['settings', '系统设置', 'settings', '服务连接与访问控制'],
 ]
@@ -144,6 +151,8 @@ function api(path, b) {
   })
 }
 function showLogin(message = '') {
+  Dashboard.leave()
+  Training.leave()
   ready = false
   dismiss()
   document.body.classList.add('locked')
@@ -258,47 +267,7 @@ function overview() {
       '</article>'
     return
   }
-  target.innerHTML =
-    '<article class="sheet"><div class="releaseHead"><h2>' +
-    esc(project.name) +
-    '</h2>' +
-    btn('编辑信息', 'projectForm(false)', 'btn btn-secondary') +
-    '</div><p>' +
-    esc(project.summary || '暂无项目简介') +
-    '</p><div class="overviewGrid">' +
-    areas
-      .filter(([t]) => types.includes(t))
-      .map(
-        ([t, _, icon, hint]) =>
-          '<a href="#' +
-          t.toLowerCase() +
-          '">' +
-          ic(icon) +
-          '<strong>' +
-          t +
-          '</strong><b>' +
-          by(t).length +
-          '</b><span>' +
-          hint +
-          '</span></a>',
-      )
-      .join('') +
-    '</div></article>' +
-    '<article class="sheet"><div class="releaseHead"><h2>' +
-    (published ? '已发布 v' + published : '尚未发布') +
-    '</h2>' +
-    btn('发布版本', 'publishAssets()', 'btn btn-primary') +
-    '</div><p>' +
-    (project.publishedDraft === rev
-      ? '客户端可读取当前版本。'
-      : '修改已保存在项目草稿中，发布后新对话才会使用。') +
-    '</p><div class="releaseHead"><div>' +
-    btn('从其他项目复制', 'copyForm()', 'btn btn-secondary') +
-    ' ' +
-    btn('导入资产', 'guide()', 'btn btn-secondary') +
-    ' ' +
-    btn('导出草稿', 'download()', 'btn btn-secondary') +
-    '</div><a href="#versions">查看发布记录 →</a></div></article>'
+  Dashboard.home(target)
 }
 function projectForm(create) {
   const a = create ? {} : project
@@ -367,6 +336,7 @@ async function copyAsset() {
     sourceRevision: Number($('item').dataset.rev),
   })
   db = x.assets
+  project.activity = x.activity
   rev = x.revision
   dismiss()
   overview()
@@ -385,14 +355,14 @@ function navigation() {
   $('sections').innerHTML = areas
     .map(
       ([id, title, icon], i) =>
-        (i === 1 ? '<small>研发资产</small>' : id === 'versions' ? '<small>管理</small>' : '') +
+        (i === 1 ? '<small>研发资产</small>' : id === 'training' ? '<small>管理</small>' : '') +
         '<a href="#' +
         id.toLowerCase() +
         '" ' +
         (page === id || (page === 'skill-preview' && id === 'Skill') ? 'aria-current="page"' : '') +
         '>' +
         ic(icon) +
-        title +
+        '<span>' + title + '</span>' + (id === 'training' ? '<b id="pendingCount" hidden></b>' : '') +
         '</a>',
     )
     .join('')
@@ -413,16 +383,19 @@ async function navigate() {
     draft = null
     initial = ''
   }
+  Dashboard.leave()
+  Training.leave()
   page = next
   dismiss()
   document.querySelectorAll('.modal').forEach((m) => m.classList.add('hidden'))
   navigation()
+  Dashboard.enter()
   $('heading').textContent = pick[1]
   document.title = pick[1] + ' · DSH Studio'
   $('caption').textContent = pick[3]
   $('assetButtons').hidden = true
   $('assetButtons').innerHTML = ''
-  for (const id of ['projects', 'settings', 'versions', 'root']) $(id).hidden = id !== page
+  for (const id of ['projects', 'settings', 'versions', 'training', 'root']) $(id).hidden = id !== page
   $('panel').scrollTop = 0
   if (page === 'projects') return overview()
   if (page === 'settings') return loadProbeSettings()
@@ -431,6 +404,7 @@ async function navigate() {
     $('root').hidden = false
     return previewSample()
   }
+  if (page === 'training') return Training.enter()
   if (page === 'versions') return versions()
   if (filter !== page || !draft) choose(page, by(page)[0]?.id, true)
   else render()
@@ -730,6 +704,7 @@ async function save(imported) {
   if (!imported && get(draft.id)) assets = db.map((x) => (x.id === draft.id ? draft : x))
   let x = await api('assets', { revision: rev, assets })
   db = x.assets
+  project.activity = x.activity
   rev = x.revision
   dismiss()
   draft = null
@@ -980,6 +955,7 @@ async function saveSkill(item, prior, owner) {
     assets: prior ? db.map((a) => (a === prior ? item : a)) : [...db, item],
   })
   db = x.assets
+  project.activity = x.activity
   rev = x.revision
   if (owner.isConnected && admin()) {
     dismiss()

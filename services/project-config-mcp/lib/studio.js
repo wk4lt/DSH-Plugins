@@ -1,8 +1,10 @@
+import { isDeepStrictEqual } from 'node:util'
 import { existsSync, readFileSync, readdirSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { checkBearer, sendJson } from './api.js'
 import { parse } from 'yaml'
+import { trainingApi } from './training.js'
 import { probeAccess } from './probe.js'
 import { data, validate, endpoint } from './assets.js'
 import { history, read, atomic, check } from './releases.js'
@@ -118,7 +120,17 @@ export function projectStore(dataDir) {
       check(db, '项目不存在', 404)
       return db
     }
-    const save = (db) => {
+    const save = (db, previousAssets) => {
+      // Track only actual asset edits. Older drafts have no per-asset timestamps.
+      if (previousAssets) {
+        const previous = new Map(previousAssets.map(a => [a.id, a]))
+        const stamps = new Map(db.activity || [])
+        const now = Date.now()
+        db.activity = db.assets.flatMap(a => {
+          const time = isDeepStrictEqual(previous.get(a.id), a) ? stamps.get(a.id) : now
+          return time ? [[a.id, time]] : []
+        })
+      }
       check(Buffer.byteLength(JSON.stringify(db)) <= 63 * 1024 * 1024, '项目草稿超过 63 MiB，请减少附件')
       mkdirSync(dir, { recursive: true, mode: 0o700 })
       atomic(draft, JSON.stringify(db))
@@ -140,7 +152,7 @@ export function projectStore(dataDir) {
   function create(input) {
     const info = details(input),
       id = randomUUID()
-    return project(id).save({ id, ...info, revision: 1, assets: prepare(input.assets ?? []) })
+    return project(id).save({ id, ...info, revision: 1, assets: prepare(input.assets ?? []) }, [])
   }
   return { list, project, create }
 }
@@ -148,7 +160,8 @@ export function projectStore(dataDir) {
 export function studioApi({ dataDir, account, readToken }) {
   const probes = probeAccess(dataDir)
   const { list, project, create } = projectStore(dataDir)
-  return async (req, res, path, body) => {
+  const training = trainingApi(dataDir, project, account)
+  const route = async (req, res, path, body) => {
     const send = (v, status = 200) => sendJson(res, status, v)
     if (path.startsWith('/api/admin/')) {
       try {
@@ -160,6 +173,7 @@ export function studioApi({ dataDir, account, readToken }) {
         )
       }
     }
+    if (path.startsWith('/api/admin/training/') || path === '/api/training/node') return training(req, res, path, body)
     const permissions = path === '/api/admin/mcp-probes'
     const match = path.match(
       /^\/api\/(admin|v2)\/projects(?:\/([0-9a-f-]{36})(?:\/([a-z]+)(?:\/([0-9a-f]{64}|[1-9][0-9]{0,14}))?)?)?$/,
@@ -218,8 +232,9 @@ export function studioApi({ dataDir, account, readToken }) {
       }
       if (['annotate', 'rollback', 'restore', 'delete'].includes(op)) {
         const result = p.change(op, db, input)
-        return send(op === 'restore' ? p.save(result) : result)
+        return send(op === 'restore' ? p.save(result, db.assets) : result)
       }
+      const previousAssets = db.assets
       if (op === 'copy') {
         check(input.from !== id, '请选其他项目')
         const source = project(input.from).current()
@@ -230,9 +245,11 @@ export function studioApi({ dataDir, account, readToken }) {
       else if (!op) Object.assign(db, details(input))
       else return send({ error: '接口不存在' }, 404)
       db.revision++
-      return send(p.save(db))
+      return send(p.save(db, previousAssets))
     } catch (e) {
       return send({ error: e.code?.startsWith('E') ? '存储失败' : e.message }, e.status || 400)
     }
   }
+  route.close = training.close
+  return route
 }

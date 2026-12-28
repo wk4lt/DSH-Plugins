@@ -1,0 +1,13 @@
+/config*.json
+!/config.live.example.json
+/*.node.json
+/.env*
+/keys/
+/*.pem
+/*.key
+/runtime/
+/runs/
+/run-*/
+/wheels/*.whl
+__pycache__/
+*.pyc
