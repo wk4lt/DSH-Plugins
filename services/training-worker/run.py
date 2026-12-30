@@ -444,6 +444,7 @@ def main():
         parser2.add_argument("--batch", type=int, default=1)
         parser2.set_defaults(kind="Agent")
         if cmd == "live":
+            parser2.add_argument("--kind", choices=["Agent", "Skill"], default="Agent")
             parser2.add_argument("--asset", type=Path, required=True)
             parser2.add_argument("--id")
     args = parser.parse_args()

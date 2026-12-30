@@ -84,7 +84,9 @@ const Training = (() => {
     <div class="tr-wrap"><aside class="tr-sheet"><div class="tr-aside">训练任务 <span id="tr-count"></span><input id="tr-search" type="search" placeholder="搜索任务" aria-label="搜索任务名称或专家"></div><div id="tr-list"></div></aside><section class="tr-sheet" id="tr-main" aria-label="任务详情"></section></div>`
     on($('training'), 'nodes', () => nodes())
     on($('training'), 'create', () => create())
-    $('tr-search').oninput = () => { if(list) drawList() }
+    $('tr-search').oninput = () => {
+      if (list) drawList()
+    }
     idx = 0
     return poll(epoch)
   }
@@ -107,19 +109,20 @@ const Training = (() => {
   }
   function drawList() {
     const online = list.nodes.filter((n) => n.online)
-    Dashboard.status(online.length, list.jobs.filter(j=>j.state==='review').length)
-    const running = list.jobs.filter(j => active(j.state)).length
-    $('tr-online').textContent = running ? running+' 个任务进行中' : ''
+    Dashboard.status(online.length, list.jobs.filter((j) => j.state === 'review').length)
+    const running = list.jobs.filter((j) => active(j.state)).length
+    $('tr-online').textContent = running ? running + ' 个任务进行中' : ''
     const keyword = $('tr-search').value.trim().toLowerCase()
-    const visible = list.jobs.filter(j => (j.name+' '+j.expert).toLowerCase().includes(keyword))
+    const visible = list.jobs.filter((j) => (j.name + ' ' + j.expert).toLowerCase().includes(keyword))
     $('tr-count').textContent = visible.length
     const view =
       visible
         .map(
           (j) =>
-            `<button class="tr-item" aria-pressed="${selected === j.id}" data-job="${j.id}"><strong>${esc(j.name)}</strong><span>${esc(j.expert)}</span><div>${badge(j.state)}<small>${new Date(j.created).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })}</small></div></button>`,
+            `<button class="tr-item" aria-pressed="${selected === j.id}" data-job="${j.id}"><strong>${esc(j.name)}</strong><span>${esc(j.kind || 'Agent')} · ${esc(j.expert)}</span><div>${badge(j.state)}<small>${new Date(j.created).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })}</small></div></button>`,
         )
-        .join('') || (keyword ? '<p class="tr-muted">没有匹配的任务</p>' : '<p class="tr-muted">当前项目还没有训练任务</p>')
+        .join('') ||
+      (keyword ? '<p class="tr-muted">没有匹配的任务</p>' : '<p class="tr-muted">当前项目还没有训练任务</p>')
     if ($('tr-list').innerHTML !== view) {
       $('tr-list').innerHTML = view
       for (const b of $('tr-list').querySelectorAll('button')) b.onclick = () => refresh(b.dataset.job)
@@ -127,8 +130,8 @@ const Training = (() => {
   }
   function empty() {
     $('tr-main').innerHTML = `<div class="tr-empty"><div>${ic('train')}</div><h2>开始第一次训练</h2>
-    <p>用历史研发任务验证 Agent，审核通过后再发布到项目。</p>
-    <ol><li>配对运行 DSH 的电脑，保留本机 SSH 与模型配置。</li><li>选择项目 Agent、任务数据集和运行预算。</li><li>查看命令和验收结果，对比修改前后的正文。</li></ol>
+    <p>用历史研发任务验证 Agent 或 Skill，审核通过后再发布到项目。</p>
+    <ol><li>配对运行 DSH 的电脑，选择专用 Remote 隔离机。</li><li>选择训练目标、任务数据集和运行预算。</li><li>查看命令和验收结果，对比修改前后的正文。</li></ol>
     ${!by('Agent').length ? '<a class="btn btn-secondary" href="#agent">先添加 Agent</a>' : list.nodes.some((n) => n.online) ? button('配置训练任务', 'go', 'primary') : button('配对执行端', 'go', 'primary')}</div>`
     on($('tr-main'), 'go', () => (list.nodes.some((n) => n.online) ? create() : nodes()))
   }
@@ -177,8 +180,8 @@ const Training = (() => {
     show(
       head('执行节点') +
         `<section class="tr-dialog">
-    <p>节点只领取本项目的任务。请在安装 DSH 的电脑上运行随包提供的执行端，模型密钥和 SSH 私钥保留在本机。</p>
-    ${list.nodes.map((n) => `<div class="tr-node"><span><i class="tr-dot ${n.online ? 'on' : ''}"></i>${esc(n.name)} · ${n.online ? '在线' : '离线'}<small>${esc(n.model || '')} · ${n.suites?.length || 0} 个数据集</small></span>${button('解除配对', n.id, 'ghost')}</div>`).join('')}
+    <p>节点只领取本项目的任务。在 DSH 设置 → DSH Studio → 训练节点中选择专用 Remote 隔离机。GEPA、模型和验收由后台管理。<br>项目 ID <code>${esc(projectId)}</code></p>
+    ${list.nodes.map((n) => `<div class="tr-node"><span><i class="tr-dot ${n.online ? 'on' : ''}"></i>${esc(n.name)} · ${n.online ? '在线' : '离线'}<small>${n.desktop ? 'Studio 插件' : '独立执行端'} · ${esc(n.model || '')} · ${n.suites?.length || 0} 个数据集</small></span>${button('解除配对', n.id, 'ghost')}</div>`).join('')}
     <form class="projectForm" id="tr-pair"><label>新节点名称<input name="name" placeholder="例如　研发训练机 01" maxlength="50" required></label><button class="green" type="submit">生成一次性配对码</button></form>
     <div id="tr-code"></div></section>`,
     )
@@ -196,7 +199,7 @@ const Training = (() => {
     submit($('tr-pair'), async (b) => {
       const v = await request('/pair', b)
       $('tr-code').innerHTML =
-        `<p>在 training-worker 目录运行下面的命令。提示输入配对码时粘贴，10 分钟内有效。</p><code>py -3.12 -I -S worker.py --pair ${esc(location.origin)}</code><code>${esc(v.key)}</code><small>配对后保持执行端运行，关闭此窗口即可选择节点。</small>`
+        `<p>把配对码粘贴到 DSH Studio 的训练节点设置，10 分钟内有效。Windows 无需安装 Python。</p><code>${esc(v.key)}</code><small>配对后保持执行端运行，关闭此窗口即可选择节点。</small>`
     })
   }
   function create(prior) {
@@ -210,17 +213,30 @@ const Training = (() => {
       head('新建训练任务') +
         `<form id="tr-create" class="projectForm">
     <label>任务名称<input name="name" required maxlength="80" value="${esc(prior?.name || '')}" placeholder="例如　接口异常处理与回归验证"></label>
-    <div class="tr-fields"><label>项目 Agent<select name="agent">${options(by('Agent'), prior?.agent)}</select></label>
+    <div class="tr-fields"><label>训练目标<select name="kind"><option value="Agent">Agent 指令</option><option value="Skill" ${prior?.kind === 'Skill' ? 'selected' : ''}>Skill 正文</option></select></label>
+    <label id="tr-skill">目标 Skill<select name="skill">${options(by('Skill'), prior?.skill)}</select></label></div>
+    <div class="tr-fields"><label><span id="tr-actor">项目 Agent</span><select name="agent">${options(by('Agent'), prior?.agent)}</select></label>
     <label>执行节点<select name="node">${options(pool, pool.find((n) => n.name === prior?.node)?.id)}</select></label></div>
     <label>数据集<select name="suite"></select></label><div id="tr-desc" class="tr-hint"></div>
     <div class="tr-fields">${num('rounds', '最大优化轮数', prior?.rounds || 1, 50)}${num('batch', '每批训练题数', prior?.batch || 1, 5000)}${num('steps', '单题最大步数', 1, 10000)}${num('seconds', '单题超时（秒）', 1, 86400)}</div>
-    <small>基于已保存的草稿 #${rev}。优化 Agent 正文，使用节点固定上下文，不挂载个人技能和 MCP。完成后等待人工审核。</small>
+    <small>基于已保存的草稿 #${rev}。<span id="tr-mode"></span>不挂载个人技能或 MCP，完成后等待人工审核。</small>
     <footer>${btn('取消', 'dismiss()', 'flat')}<button type="submit" class="green">开始训练</button></footer></form>`,
     )
     const f = $('tr-create'),
       fields = f.elements
     function sync(reset) {
       const n = pool.find((n) => n.id === fields.node.value)
+      const enabled = n.desktop && by('Skill').length > 0
+      fields.kind.options[1].disabled = !enabled
+      if (!enabled) fields.kind.value = 'Agent'
+      const skill = fields.kind.value === 'Skill'
+      $('tr-skill').style.display = skill ? '' : 'none'
+      fields.skill.disabled = !skill
+      $('tr-actor').textContent = skill ? '固定执行 Agent' : '目标 Agent'
+      $('tr-mode').textContent = skill
+        ? '每题启用选定技能，仅优化 SKILL.md 正文，保留文件头和附件。'
+        : '仅优化 Agent 指令。' +
+          (!n.desktop ? '训练 Skill 需要 Studio 插件节点。' : !enabled ? '请先添加 Skill。' : '')
       if (reset)
         fields.suite.innerHTML = options(
           n.suites.map((x) => ({ id: x.name, name: x.name })),
@@ -238,6 +254,7 @@ const Training = (() => {
         fields[k].value = Math.min(m, reset ? prior?.[k] || (k === 'batch' ? 1 : m) : Number(fields[k].value))
       }
     }
+    fields.kind.onchange = () => sync(false)
     fields.node.onchange = () => sync(true)
     fields.suite.onchange = () => sync(false)
     sync(true)
@@ -253,9 +270,10 @@ const Training = (() => {
       r = d.report
     const panel = $('tr-main')
     panel.innerHTML = `<div class="tr-title"><div><div class="tr-row"><h2>${esc(d.name)}</h2>${badge(d.state)}</div>
-      <p>${esc(d.expert)}　·　${esc(d.suite)}　·　${esc(d.node)}</p></div>
+      <p>${esc(d.kind || 'Agent')} · ${esc(d.expert)}${d.kind === 'Skill' ? '　·　固定 Agent ' + esc(d.actor) : ''}　·　${esc(d.suite)}　·　${esc(d.node)}</p></div>
       <div class="tr-actions">${active(d.state) ? (d.state === 'stopping' ? '' : button('停止训练', 'cancel')) : button('再次训练', 'again', 'secondary', 'refresh')}</div></div>
       <div class="tr-info">GEPA　·　${esc(d.model)}　 /　最多 ${d.rounds} 轮　 /　每批 ${d.batch} 题　 /　每题 ${d.steps} 步、${d.seconds} 秒　 /　草稿 #${d.revision}</div>
+      ${d.plugin && d.state === 'unchanged' && d.candidate?.trim() !== d.original?.trim() ? '<div class="tr-warning">留出通过率未提高或存在退化，已保留原版。</div>' : ''}
       ${d.reason ? '<div class="tr-warning">' + esc(d.reason) + '</div>' : ''}
       ${r ? `<div class="tr-metrics"><div>验证通过率<b>${percent(r.valBefore)} → ${percent(r.valAfter)}</b></div><div>留出通过率<b>${percent(r.before)} → ${percent(r.after)}</b></div><div>候选数 / 会话数<b>${r.proposals} / ${r.evaluations}</b></div></div>` : ''}
       <div class="tr-tabs">${[
@@ -265,11 +283,11 @@ const Training = (() => {
       ]
         .map(
           ([t, l]) =>
-            `<button data-do="${t}" aria-pressed="${t === tab}" ${t !== 'log' && !r ? 'disabled' : ''}>${ic({log:'term',diff:'split',test:'tick'}[t])}${l}</button>`,
+            `<button data-do="${t}" aria-pressed="${t === tab}" ${t !== 'log' && !r ? 'disabled' : ''}>${ic({ log: 'term', diff: 'split', test: 'tick' }[t])}${l}</button>`,
         )
         .join('')}</div>
       <div id="tr-body"></div>
-      ${d.state === 'review' ? `<footer class="tr-review"><span>${d.whole?'确认后将发布整个项目草稿':'确认后发布为 v'+(d.published+1)}</span><div class="tr-actions">${button('驳回', 'reject', 'ghost')}${button(tab === 'diff' ? '审核并发布' : '查看差异', 'publish', 'primary', tab === 'diff' ? 'tick' : 'next')}</div></footer>` : d.result ? `<footer class="tr-review">已发布 v${d.result} <a href="#versions">查看版本记录 →</a></footer>` : ''}`
+      ${d.state === 'review' ? `<footer class="tr-review"><span>${d.whole ? '确认后将发布整个项目草稿' : '确认后发布为 v' + (d.published + 1)}</span><div class="tr-actions">${button('驳回', 'reject', 'ghost')}${button(tab === 'diff' ? '审核并发布' : '查看差异', 'publish', 'primary', tab === 'diff' ? 'tick' : 'next')}</div></footer>` : d.result ? `<footer class="tr-review">已发布 v${d.result} <a href="#versions">查看版本记录 →</a></footer>` : ''}`
     for (const t of ['diff', 'log', 'test'])
       on(panel, t, () => {
         tab = t
@@ -337,39 +355,53 @@ const Training = (() => {
       b = candidate.split(/\r?\n/),
       m = a.length,
       n = b.length
-    const header = (minus='',plus='') => `<div class="tr-pair"><b>原版 Agent <span>${minus}</span></b><b>候选 Agent <span>${plus}</span></b></div>`
+    const header = (minus = '', plus = '') =>
+      `<div class="tr-pair"><b>原版 ${esc(detail.kind || 'Agent')} <span>${minus}</span></b><b>候选 ${esc(detail.kind || 'Agent')} <span>${plus}</span></b></div>`
     if (m * n > 1200000 || m + n > 5000)
-      return '<div class="tr-diff">'+header()+`<div class="tr-pair"><pre>${esc(original)}</pre><pre>${esc(candidate)}</pre></div></div>`
-    const cell = (value,num,cls='') => value===undefined ? '<pre class="tr-gap"></pre>' :
-      `<pre class="${cls}" data-number="${num}">${esc(value)}</pre>`
+      return (
+        '<div class="tr-diff">' +
+        header() +
+        `<div class="tr-pair"><pre>${esc(original)}</pre><pre>${esc(candidate)}</pre></div></div>`
+      )
+    const cell = (value, num, cls = '') =>
+      value === undefined
+        ? '<pre class="tr-gap"></pre>'
+        : `<pre class="${cls}" data-number="${num}">${esc(value)}</pre>`
     const t = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1))
     for (let i = m - 1; i >= 0; i--)
       for (let j = n - 1; j >= 0; j--)
         t[i][j] = a[i] === b[j] ? 1 + t[i + 1][j + 1] : Math.max(t[i + 1][j], t[i][j + 1])
     let i = 0,
       j = 0,
-      minus = 0, plus = 0, html = ''
+      minus = 0,
+      plus = 0,
+      html = ''
     while (i < m || j < n) {
       if (i < m && j < n && a[i] === b[j]) {
-        html += '<div class="tr-pair">' + cell(a[i],i+1) + cell(b[j],j+1) + '</div>'
+        html += '<div class="tr-pair">' + cell(a[i], i + 1) + cell(b[j], j + 1) + '</div>'
         i++
         j++
         continue
       }
-      const left = i, right = j
+      const left = i,
+        right = j
       while ((i < m || j < n) && !(i < m && j < n && a[i] === b[j])) {
         if (j === n || (i < m && t[i + 1][j] >= t[i][j + 1])) i++
         else j++
       }
-      minus += i-left
-      plus += j-right
-      for (let k = 0; k < Math.max(i-left,j-right); k++) {
-        const l = left+k, r = right+k
-        html += '<div class="tr-pair">'+cell(l<i?a[l]:undefined,l+1,'tr-old')+
-          cell(r<j?b[r]:undefined,r+1,'tr-new')+'</div>'
+      minus += i - left
+      plus += j - right
+      for (let k = 0; k < Math.max(i - left, j - right); k++) {
+        const l = left + k,
+          r = right + k
+        html +=
+          '<div class="tr-pair">' +
+          cell(l < i ? a[l] : undefined, l + 1, 'tr-old') +
+          cell(r < j ? b[r] : undefined, r + 1, 'tr-new') +
+          '</div>'
       }
     }
-    return '<div class="tr-diff">' + header('− '+minus+' 行','+ '+plus+' 行') + html + '</div>'
+    return '<div class="tr-diff">' + header('− ' + minus + ' 行', '+ ' + plus + ' 行') + html + '</div>'
   }
   async function act(action, label) {
     if (!confirm(label)) return
@@ -386,7 +418,7 @@ const Training = (() => {
     show(
       head('确认发布 v' + (d.published + 1)) +
         `<form class="projectForm" id="tr-publish">
-    <p>${esc(project.name)} · ${esc(d.expert)}<br>${d.whole ? '将发布整个项目草稿，包括其他尚未发布的资产。' : '只更新该 Agent 的正文，其他已发布资产保持不变。'}现有会话仍使用原版本。</p>
+    <p>${esc(project.name)} · ${esc(d.expert)}<br>${d.whole ? '将发布整个项目草稿，包括其他尚未发布的资产。' : '只更新该 ' + esc(d.kind || 'Agent') + ' 的正文，其他已发布资产保持不变。'}现有会话仍使用原版本。</p>
     ${caution ? '<div class="tr-warning">候选存在退化或未提升，请谨慎确认。</div>' : ''}
     <label>版本名称<input name="label" maxlength="120" required value="${esc(('训练 · ' + d.name).slice(0, 120))}"></label>
     <label>发布说明<textarea name="notes" maxlength="3000"></textarea></label>

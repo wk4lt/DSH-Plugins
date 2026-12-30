@@ -6,16 +6,20 @@
 | --- | --- |
 | [DSH Studio 插件](plugins/software-workflow) | 按会话选择 Workflow、Agent、Skill、Context 和 MCP，使用原生待办和 `/` 技能菜单。 |
 | [远程工作区](plugins/dsh-remote) | 映射本地与 SSH 目录，支持后台全量上传、下载、取消及进度恢复。 |
-| [DSH Studio 后台](services/project-config-mcp) | 管理项目草稿和 MCP 服务、复制关联资产、导入和预览 Skill 文件夹或 ZIP，发布、对比、恢复和回滚项目版本。 |
+| [DSH Studio 后台](services/project-config-mcp) | 管理项目资产和 MCP 服务，导入 Skill 文件夹或 ZIP，训练 Agent 和 Skill，审核变更、发布和回滚。 |
 
 ## 插件下载与安装
 
-两个客户端插件统一使用 npm 格式的 `.tgz`，适配 DSH `0.2.2-rc.5`。按需安装，无需解压。Studio 后台仍单独部署。
+两个客户端插件统一使用 npm 格式的 `.tgz`，适配 DSH `0.2.2-rc.5`。按需安装，无需解压。Studio 后台使用单独的 ZIP 部署。
 
 | 插件 | 版本 | 安装包 |
 | --- | --- | --- |
 | Remote | 0.1.20 | [wk4lt-dsh-remote-0.1.20.tgz](https://github.com/wk4lt/DSH-Plugins/raw/refs/heads/main/downloads/wk4lt-dsh-remote-0.1.20.tgz) |
 | DSH Studio | 1.3.0-alpha.11 | [wk4lt-dsh-software-workflow-1.3.0-alpha.11.tgz](https://github.com/wk4lt/DSH-Plugins/raw/refs/heads/main/downloads/wk4lt-dsh-software-workflow-1.3.0-alpha.11.tgz) |
+
+**后台离线包**　[DSH-Studio-Server-1.3.0-alpha.9.zip](https://github.com/wk4lt/DSH-Plugins/raw/refs/heads/main/downloads/DSH-Studio-Server-1.3.0-alpha.9.zip) · [升级与配对指南](services/升级与使用.md)
+
+以下步骤仅用于安装上表的两个客户端插件。
 
 1. 下载后放在运行 DSH 的电脑上，保留原文件和路径。更新第三方插件时，先在对应的 DSH 配置中卸载旧版。首次安装跳过卸载。
 2. 打开「插件 → 添加插件」，在「包名或地址」粘贴一个安装包的绝对路径，不加引号。使用内网时在「安装源」选择可用的公司 npm 镜像。安装仍需解析依赖。
@@ -48,7 +52,7 @@ node scripts/pack-plugins.mjs software-workflow
 
 ## DSH Studio 插件 1.3.0-alpha.11
 
-新增客户端训练节点。在「设置 → DSH Studio」选择专用 Remote 机器，使用一次性配对码启动。此功能需要 Studio 后台 `1.3.0-alpha.9`、Remote `0.1.20` 和完整的 DSH 运行模块。仓库当前后台为 `1.3.0-alpha.8`，下文的独立训练执行端仍使用该版本的部署方式。
+在「设置 → DSH Studio → 训练节点」选择专用 Remote 机器，使用项目的一次性配对码启动。配套版本为 Studio 后台 `1.3.0-alpha.9`、Remote `0.1.20` 和 DSH `0.2.2-rc.5`。Windows 端无需安装 Python 或 GEPA。重启 DSH 后需手动启动节点。
 
 在 Skill 列表、搜索结果和「已选」中，鼠标停留约 350 毫秒或用键盘聚焦技能，即可预览 `SKILL.md` 的 `description`。移开鼠标或按 Esc 收起。预览使用项目目录中的描述，无需勾选技能或下载正文。
 
@@ -58,19 +62,23 @@ node scripts/pack-plugins.mjs software-workflow
 
 技能沿用 `SKILL.md` 中的名称，例如 `/executing-plans`。后台「版本管理」可编辑版本名称和发布说明、比较任意两个版本、恢复到草稿、回滚和删除历史版本。详见[版本管理与存储](services/project-config-mcp/README.md#版本管理)。
 
-**后台 1.3.0-alpha.8 · 蓝白版与训练中心**
+## DSH Studio 后台 1.3.0-alpha.9
 
-项目概览可查看最近更新、在线节点和最新训练结果。管理员可创建 GEPA 训练任务，跟踪 DSH 命令、回显和纠错，逐行比较 Agent 正文并查看留出验收。只有管理员确认后才能发布。升级前停服并备份原数据目录，沿用原服务的 `--data-dir`。已有 alpha.7 执行端无需重新配对。
+在项目的「训练中心」创建训练任务，跟踪 DSH 命令、工具输出和重试，审核正文差异及留出集结果。
 
-[升级与使用](services/升级与使用.md) · [训练执行端及样本格式](services/training-worker/README.md) · [后台源码](services/project-config-mcp)
+- **Agent 训练**优化指定专家的 Markdown 指令。
+- **Skill 训练**固定执行 Agent，只优化 `SKILL.md` 正文，保留文件头和附件。支持纯文本、文件夹及 ZIP 形式的 Skill。
+- **发布**由管理员确认。训练结果不会自动发布。确认前请检查整个项目草稿，避免一并发布无关改动。
 
-日常客户端继续使用 Remote 0.1.20。独立训练进程固定使用 Remote 0.1.19，准备方法见执行端说明。训练需要隔离的 SSH 测试环境，请勿使用日常开发账号或生产环境。
+训练时由服务器运行 GEPA 和调度验收，客户端通过 Remote 在隔离开发机执行任务。需准备专用的低权限开发环境和独立验收环境。日常资产管理无需配置训练环境。
 
-**后台 1.3.0-alpha.6**　打开「Skill → 上传文件夹」，选择直接包含 `SKILL.md` 的目录。先在浏览器核对文件树，再确认上传到草稿。脚本和参考文件按原相对路径保存，同名更新保留 Agent 引用。原 ZIP 上传入口继续可用。已安装 alpha.10 的客户端无需更新。
+[升级与使用](services/升级与使用.md) · [服务器训练组件和示例](services/training-worker/README.md) · [后台源码](services/project-config-mcp)
 
-[下载 DSH-Studio-Server-1.3.0-alpha.6.zip](downloads/DSH-Studio-Server-1.3.0-alpha.6.zip?raw=true) · [文件夹上传与升级说明](services/project-config-mcp/README.md#上传-skill-文件夹)
+### 资产与 MCP
 
-**后台 1.3.0-alpha.5**　新增 admin 管理员登录，所有管理操作均由服务端校验会话。登录后，在网页首次测试时确认地址，或前往「系统设置 → MCP 测试地址」管理授权。无需逐个配置环境变量，已装 alpha.8 的客户端无需更新。详见[后台连接测试](services/project-config-mcp/README.md#后台连接测试)。
+在「Skill → 上传文件夹」选择直接包含 `SKILL.md` 的目录，核对文件树后将草稿保存到服务器。同名更新保留 Agent 引用。[文件夹上传说明](services/project-config-mcp/README.md#上传-skill-文件夹)
+
+管理员可以在网页首次测试 MCP 时确认地址，或在「系统设置 → MCP 测试地址」管理授权。详见[后台连接测试](services/project-config-mcp/README.md#后台连接测试)。
 
 在项目的「MCP」页保存 Streamable HTTP 地址，给 Agent 勾选服务，或给 Skill 声明 `metadata.mcp: [code]`。不同项目可使用同一个逻辑名 `code`，分别指向各自的索引。由 DSH 在会话内连接，无需手改全局 MCP 配置。首次使用项目 MCP 需要 Studio 插件 alpha.8 或更高版本及配套后台。详见[配置示例](services/project-config-mcp/README.md#项目-mcp)。
 
@@ -82,7 +90,13 @@ node scripts/pack-plugins.mjs software-workflow
 
 ### 启动后台
 
-在仓库根目录执行以下命令。Windows 也可以双击 [Start-Studio.cmd](Start-Studio.cmd)。
+**离线包升级**　停服并备份整个数据目录。解压到新目录，保持 `project-config-mcp` 和 `training-worker` 平级。沿用原来的监听地址、读取密钥和数据目录，已有管理员无需重置。离线包已包含 YAML 依赖和 GEPA wheel。以下命令从解压目录运行，请替换原数据目录的实际路径。
+
+```sh
+node project-config-mcp/server.js --data-dir /srv/studio/data
+```
+
+**源码启动**　在仓库根目录执行以下命令。Windows 也可以双击 [Start-Studio.cmd](Start-Studio.cmd)。需要训练时请另行[准备 GEPA 依赖](services/training-worker/README.md#从源码准备训练环境)。
 
 ```sh
 npm ci --prefix services/project-config-mcp --omit=dev --ignore-scripts

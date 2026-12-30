@@ -174,6 +174,6 @@ export function history(dir, id, prepare) {
     publish,
     snapshot,
     change,
-    hasAgent: (r, agent) => catalog(r).some((a) => a.type === 'Agent' && a.id === agent),
+    hasAsset: (r, type, id) => catalog(r).some((a) => a.type === type && a.id === id),
   }
 }

@@ -107,7 +107,7 @@ const Dashboard = (() => {
     if (!panel) return
     const job = current.latest
     if (!job) {
-      panel.innerHTML = `<div class="homeEmpty">${ic('train')}<b>暂无训练任务</b>在训练中心配对节点，选择 Agent 开始训练。</div>
+      panel.innerHTML = `<div class="homeEmpty">${ic('train')}<b>暂无训练任务</b>在训练中心配对节点，选择 Agent 或 Skill 开始训练。</div>
         <a href="#training" class="btn btn-primary">进入训练中心 ${ic('arrow')}</a>`
       return
     }

@@ -1,6 +1,10 @@
-# DSH Studio 项目服务 1.3.0-alpha.8
+# DSH Studio 项目服务 1.3.0-alpha.9
 
-本版使用蓝白界面，更新了项目概览和训练中心。升级与配对请先阅读 [升级与使用.md](../升级与使用.md)。配合 [DSH Studio 插件](../../plugins/software-workflow/README.md) 使用。旧项目 MCP 接口已移除，升级前请备份数据并阅读下面的迁移步骤。
+[DSH-Studio-Server-1.3.0-alpha.9.zip](https://github.com/wk4lt/DSH-Plugins/raw/refs/heads/main/downloads/DSH-Studio-Server-1.3.0-alpha.9.zip) · [升级与使用](../升级与使用.md) · [客户端安装](../../README.md#插件下载与安装)
+
+训练中心支持优化 Agent 指令和 Skill 正文。插件节点使用 [DSH Studio 1.3.0-alpha.11](../../plugins/software-workflow)、[Remote 0.1.20](../../plugins/dsh-remote) 和 DSH 0.2.2-rc.5。后台运行 GEPA，Windows 客户端无需安装 Python。仅管理项目资产时无需启用训练。
+
+升级时停服并备份完整数据目录，将新程序解压到独立目录，保留 `project-config-mcp` 与 `training-worker` 的平级结构。沿用原有的 `DATA_DIR`、读取密钥与监听设置。旧项目 MCP 接口已移除，早期部署请先阅读下方迁移步骤。
 
 使用 Node.js 24，源码部署先在本目录执行 `npm ci --omit=dev --ignore-scripts` 安装 YAML 解析器。离线服务 ZIP 已包含该依赖。执行 `node server.js` 启动。默认监听 `0.0.0.0:3900`。可以使用 HOST、PORT、DATA_DIR、ADMIN_TOKEN、READ_TOKEN，或命令行参数 --host、--port、--data-dir、--admin-token、--read-token。
 
@@ -31,7 +35,7 @@
 
 ## 项目 MCP
 
-已用插件 1.3.0-alpha.10 验证。已有 HTTP v2 服务先停止并备份整个数据目录。解压到新目录时，通过 `DATA_DIR` 或 `--data-dir` 指向原数据目录，确保只有一个实例写入。既有项目无需迁移。新功能需要重新发布并在客户端选择新版本。
+已有 HTTP v2 服务先停止并备份整个数据目录。解压到新目录时，通过 `DATA_DIR` 或 `--data-dir` 指向原数据目录，确保只有一个实例写入。既有项目无需迁移。新功能需要重新发布并在客户端选择新版本。
 
 1. 项目 A 的「MCP」新增服务，例如逻辑名 `code`、地址 `https://a.example.org/mcp`。项目 B 可用相同的逻辑名和不同的地址。只支持 Streamable HTTP，不下发启动命令或认证头。请勿在地址、说明或技能中放密钥。逻辑名以小写字母开头，最多 32 个字符，可含小写字母、数字、短横线、下划线。
 2. 在 Agent 编辑页勾选「连接 MCP 服务」。或者直接在 Skill 的 SKILL.md 文件头声明依赖，再将该文件放在 Skill 文件夹或 ZIP 根目录上传。两者可同时使用。示例见 [find-code](../../examples/find-code/SKILL.md)。

@@ -1,0 +1,32 @@
+{
+  "project": "REPLACE_WITH_PROJECT_ID",
+  "url": "https://model.intranet.example/v1/chat/completions",
+  "model": "your-internal-model-id",
+  "reflection_model": "",
+  "context": "沿用项目规范。所有开发、编译和公开测试在远程工作区内完成。",
+  "timeout": 150,
+  "seconds": 900,
+  "max_steps": 30,
+  "max_tokens": 4096,
+  "context_window": 131072,
+  "max_trials": 40,
+  "check_seconds": 120,
+  "engine": "podman",
+  "image": "localhost/dsh-cpp:1",
+  "isolated_worker": false,
+  "disposable_judge": false,
+  "worker": {
+    "host": "10.0.0.10",
+    "port": 22,
+    "username": "dsh_worker",
+    "privateKeyPath": "/srv/studio/keys/worker",
+    "hostKey": "ssh-ed25519 REPLACE_WITH_VERIFIED_HOST_PUBLIC_KEY"
+  },
+  "judge": {
+    "host": "10.0.0.10",
+    "port": 22,
+    "username": "dsh_judge",
+    "privateKeyPath": "/srv/studio/keys/judge",
+    "hostKey": "ssh-ed25519 REPLACE_WITH_VERIFIED_HOST_PUBLIC_KEY"
+  }
+}

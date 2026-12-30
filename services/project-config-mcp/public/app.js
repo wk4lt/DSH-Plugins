@@ -99,7 +99,7 @@ const areas = [
   ['Context', 'Context', 'file', '管理项目知识与开发规范'],
   ['Skill', 'Skill', 'box', '查看技能包、脚本和模板'],
   ['MCP', 'MCP', 'plug', '管理项目工具服务与连接地址'],
-  ['training','训练中心','train','配置 GEPA 任务，跟踪远程执行并审核 Agent 变更'],
+  ['training','训练中心','train','配置 GEPA 任务，跟踪远程执行并审核 Agent 和 Skill 变更'],
   ['versions', '版本管理', 'refresh', '发布草稿、对比历史内容或恢复指定版本'],
   ['settings', '系统设置', 'settings', '服务连接与访问控制'],
 ]

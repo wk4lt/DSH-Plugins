@@ -297,13 +297,15 @@ def run(args, out, gepa, Adapter, asset, page):
     calibrate(cfg, ds)
     if args.command == "calibrate":
         return
-    cfg["runtime"] = str(Path(cfg["runtime"]).resolve(strict=True))
-    require(
-        (
-            Path(cfg["runtime"]) / "node_modules/@deepseek-ai/dsh/lib/profile-boot.js"
-        ).is_file(),
-        "未找到 DSH 运行目录",
-    )
+    if not cfg.get("desktop"):
+        require(args.kind == "Agent", "Skill 训练需使用 Studio 插件节点")
+        cfg["runtime"] = str(Path(cfg["runtime"]).resolve(strict=True))
+        require(
+            (
+                Path(cfg["runtime"]) / "node_modules/@deepseek-ai/dsh/lib/profile-boot.js"
+            ).is_file(),
+            "未找到 DSH 运行目录",
+        )
     _, seed = asset(args)
     model = Model(cfg)
     model.chat([{"role": "user", "content": "仅回复 OK"}])
@@ -313,6 +315,7 @@ def run(args, out, gepa, Adapter, asset, page):
 def train(cfg, ds, seed, model, args, out, gepa, Adapter, page):
     from gepa.utils.stop_condition import MaxCandidateProposalsStopper
 
+    kind = args.kind
     attempts = []
 
     class RemoteAdapter(Adapter):
@@ -325,7 +328,7 @@ def train(cfg, ds, seed, model, args, out, gepa, Adapter, page):
                     "运行次数达到预算，已保留逐次记录",
                 )
                 print(f"任务 {self.evals} · {case['split']} / {case['id']}", flush=True)
-                text = candidate["Agent"]
+                text = candidate[kind]
                 emit(
                     "trial",
                     f"第 {self.evals} 次会话 · {case['split']} / {case['id']} · "
@@ -380,13 +383,13 @@ def train(cfg, ds, seed, model, args, out, gepa, Adapter, page):
             )
 
     runner = RemoteAdapter(
-        "Agent",
+        kind,
         model,
         {"tools": [{"function": {"name": n}} for n in sorted(TOOLS)]},
         None,
     )
     r = gepa.optimize(
-        seed_candidate={"Agent": seed},
+        seed_candidate={kind: seed},
         trainset=ds["train"],
         valset=ds["val"],
         seed=42,
@@ -400,7 +403,7 @@ def train(cfg, ds, seed, model, args, out, gepa, Adapter, page):
             gepa.ScoreThresholdStopper(1.0),
         ],
     )
-    winner = r.best_candidate["Agent"]
+    winner = r.best_candidate[kind]
     (out / "candidate.md").write_text(winner + "\n", encoding="utf8")
     (out / "baseline.md").write_text(seed + "\n", encoding="utf8")
     diff = "".join(
@@ -419,7 +422,7 @@ def train(cfg, ds, seed, model, args, out, gepa, Adapter, page):
     print("候选已锁定，留出任务开始", flush=True)
 
     def test(s):
-        return runner.evaluate(ds["test"], {"Agent": s}).scores
+        return runner.evaluate(ds["test"], {kind: s}).scores
 
     a = test(seed)
     b = test(winner) if winner != seed else a
@@ -431,7 +434,7 @@ def train(cfg, ds, seed, model, args, out, gepa, Adapter, page):
     ]
     report = dict(
         mode="DSH Native · SSH 实际执行",
-        kind="Agent",
+        kind=kind,
         model=model.target,
         reflection=model.teacher,
         validation=r.val_aggregate_scores,

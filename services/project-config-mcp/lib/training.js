@@ -1,4 +1,5 @@
 // Studio is the coordinator. It never runs model-generated commands.
+import { desktopConfig, verifyTarget, startRun, original, replaceBody, skillBundleKey } from './desktop.js'
 import { DatabaseSync } from 'node:sqlite'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
@@ -55,6 +56,7 @@ export function trainingApi(dataDir, project, account) {
     PRAGMA busy_timeout=3000;
     CREATE TABLE IF NOT EXISTS nodes (id TEXT PRIMARY KEY, project TEXT, name TEXT, hash TEXT, expires INTEGER, seen INTEGER, catalog TEXT);
     CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, project TEXT, node TEXT, state TEXT, created INTEGER, touched INTEGER, lease TEXT, meta TEXT, original TEXT, candidate TEXT, report TEXT, result INTEGER, reason TEXT);
+    CREATE TABLE IF NOT EXISTS desktops (node TEXT PRIMARY KEY);
     CREATE INDEX IF NOT EXISTS scope ON jobs(project,created);
     CREATE TABLE IF NOT EXISTS events (job TEXT, seq INTEGER, kind TEXT, stamp INTEGER, detail TEXT, PRIMARY KEY(job,seq));
   `)
@@ -73,7 +75,9 @@ export function trainingApi(dataDir, project, account) {
       time - 3600000,
     )
   }
-  function updateNode(n, b) {
+  const active = new Map()
+  let closing = false
+  function updateNode(n, b, desktop) {
     check(Array.isArray(b.suites) && b.suites.length > 0 && b.suites.length <= 100, '请配置数据集')
     const suites = b.suites.map((s) => ({
       name: clean(s.name),
@@ -83,6 +87,7 @@ export function trainingApi(dataDir, project, account) {
     }))
     check(new Set(suites.map((s) => s.name)).size === suites.length, '数据集重名')
     const catalog = {
+      desktop,
       model: clean(b.model, 160),
       teacher: clean(b.teacher, 160),
       suites,
@@ -98,15 +103,43 @@ export function trainingApi(dataDir, project, account) {
     check(token && !req.headers.origin, '执行端凭据无效', 401)
     const n = one('SELECT * FROM nodes WHERE hash=?', digest(token))
     check(n, '执行端未配对或已撤销', 401)
-    if (b.action === 'pair') {
+    if (b.action === 'pair' || b.action === 'desktopPair') {
+      const desktop = b.action === 'desktopPair'
+      if (desktop) verifyTarget(desktopConfig(n.project).target, b)
       check(n.seen === 0 && n.expires >= now, '配对码已失效', 401)
       const key = secret()
       run('UPDATE nodes SET hash=?,seen=?,expires=0 WHERE id=?', digest(key), now, n.id)
-      return { key, name: n.name, id: n.id }
+      if (desktop) run('INSERT INTO desktops VALUES (?)', n.id)
+      return { key, name: n.name, id: n.id, project: n.project }
     }
     check(n.seen > 0, '请先配对', 401)
-    if (b.action === 'poll') {
-      const cat = updateNode(n, b)
+    const desktop = !!one('SELECT 1 FROM desktops WHERE node=?', n.id)
+    if (desktop) {
+      const task = active.get(n.id)
+      if (b.action === 'desktopStop') {
+        run('UPDATE nodes SET seen=? WHERE id=?', now - 16000, n.id)
+        if (task) {
+          run("UPDATE jobs SET state='stopping' WHERE id=? AND state='running'", task.job)
+          task.stop()
+        }
+        return { stop: true }
+      }
+      if (task) {
+        const state = one('SELECT state FROM jobs WHERE id=?', task.job)?.state
+        if (state !== 'running') {
+          task.stop()
+          return { stop: true }
+        }
+        run('UPDATE nodes SET seen=? WHERE id=?', now, n.id)
+        run('UPDATE jobs SET touched=? WHERE id=?', now, task.job)
+        return task.route(b)
+      }
+      check(b.action === 'desktopPoll', '会话已结束', 409)
+    }
+    if (desktop || b.action === 'poll') {
+      const env = desktop ? desktopConfig(n.project) : null
+      if (desktop) verifyTarget(env.target, b)
+      const cat = updateNode(n, env?.catalog || b, desktop)
       if (one("SELECT 1 FROM jobs WHERE node=? AND state IN ('running','stopping')", n.id)) return {}
       const j = one("SELECT * FROM jobs WHERE node=? AND state='queued' ORDER BY created LIMIT 1", n.id)
       if (!j) return {}
@@ -117,19 +150,50 @@ export function trainingApi(dataDir, project, account) {
       }
       const lease = secret()
       run("UPDATE jobs SET state='running',touched=?,lease=? WHERE id=?", now, digest(lease), j.id)
-      return {
-        job: {
-          id: j.id,
-          lease,
-          original: j.original,
-          steps: m.steps,
-          seconds: m.seconds,
-          batch: m.batch,
-          rounds: m.rounds,
-          suite: m.suite,
-        },
+      const job = {
+        id: j.id,
+        lease,
+        original: j.original,
+        steps: m.steps,
+        seconds: m.seconds,
+        batch: m.batch,
+        rounds: m.rounds,
+        suite: m.suite,
+      }
+      if (!desktop) return { job }
+      const push = (data) => record(n, { id: j.id, lease, ...data })
+      try {
+        const task = startRun(
+          dir,
+          env,
+          job,
+          m,
+          project(n.project).current(),
+          (e) => push({ action: 'sync', events: [e] }),
+          (result) => {
+            active.delete(n.id)
+            if (closing) return
+            try {
+              push({ action: 'finish', ...result })
+            } catch {
+              run(
+                "UPDATE jobs SET state='failed',reason='候选或评测无效' WHERE id=? AND state='running'",
+                j.id,
+              )
+            }
+          },
+        )
+        active.set(n.id, task)
+        return { job: j.id }
+      } catch (err) {
+        push({ action: 'finish', error: err.status ? err.message : '无法准备后台训练进程，请检查任务配置' })
+        return {}
       }
     }
+    return record(n, b)
+  }
+  function record(n, b) {
+    const now = Date.now()
     const j = one('SELECT * FROM jobs WHERE node=? AND id=? AND lease=?', n.id, b.id, digest(String(b.lease)))
     check(j, '任务凭据无效', 403)
     if (!['running', 'stopping'].includes(j.state)) return { stop: true, closed: true }
@@ -167,7 +231,11 @@ export function trainingApi(dataDir, project, account) {
         '候选正文无效',
       )
       const r = report(b.report)
-      const state = b.candidate.trim() === j.original.trim() ? 'unchanged' : 'review'
+      const pass = r.after > r.before && r.test.every((row) => row.after >= row.before)
+      const state =
+        b.candidate.trim() === j.original.trim() || (!pass && JSON.parse(j.meta).plugin)
+          ? 'unchanged'
+          : 'review'
       run(
         'UPDATE jobs SET state=?,candidate=?,report=? WHERE id=?',
         state,
@@ -211,6 +279,7 @@ export function trainingApi(dataDir, project, account) {
           '请先停止节点上的任务',
           409,
         )
+        run('DELETE FROM desktops WHERE node IN (SELECT id FROM nodes WHERE project=? AND id=?)', id, b.node)
         run('DELETE FROM nodes WHERE project=? AND id=?', id, b.node)
         return { ok: true }
       }
@@ -226,13 +295,23 @@ export function trainingApi(dataDir, project, account) {
         }))
         if (url.searchParams.get('summary') === '1') {
           const pending = one("SELECT count(*) AS n FROM jobs WHERE project=? AND state='review'", id).n
-          const j = one(`SELECT id,state,meta,created,result,
+          const j = one(
+            `SELECT id,state,meta,created,result,
             json_extract(report,'$.before') AS beforeScore, json_extract(report,'$.after') AS afterScore,
             json_array_length(report,'$.test') AS total FROM jobs WHERE project=?
-            ORDER BY created DESC LIMIT 1`,id)
-          return {online:nodes.filter(n=>n.online).length, pending, latest:j && {
-            ...summary(j), before:j.beforeScore, after:j.afterScore, total:j.total
-          }}
+            ORDER BY created DESC LIMIT 1`,
+            id,
+          )
+          return {
+            online: nodes.filter((n) => n.online).length,
+            pending,
+            latest: j && {
+              ...summary(j),
+              before: j.beforeScore,
+              after: j.afterScore,
+              total: j.total,
+            },
+          }
         }
         return {
           nodes,
@@ -252,13 +331,21 @@ export function trainingApi(dataDir, project, account) {
         base = read(p.latest),
         latest = base?.revision || 0
       check(db.revision === b.revision && b.published === latest, '项目已变化，请刷新', 409)
-      const asset = db.assets.find((a) => a.id === b.agent && a.type === 'Agent')
-      check(asset && asset.content.length <= 200000, '未找到 Agent 或正文过长')
+      const kind = b.kind ?? 'Agent'
+      check(kind === 'Agent' || (cat.desktop && kind === 'Skill'), 'Skill 训练需要 Studio 插件节点')
+      const agent = db.assets.find((a) => a.id === b.agent && a.type === 'Agent')
+      check(agent, '请选择执行 Agent')
+      const asset = kind === 'Agent' ? agent : db.assets.find((a) => a.id === b.skill && a.type === 'Skill')
+      check(asset && asset.content.length <= 200000, '未找到训练资产或正文过长')
       const meta = {
-        whole: !base || !p.hasAgent(base, asset.id),
+        whole: !base || !p.hasAsset(base, kind, asset.id),
+        plugin: !!cat.desktop,
+        kind,
+        skill: kind === 'Skill' ? asset.id : undefined,
+        actor: agent.name,
         name: clean(b.name, 80),
         node: n.name,
-        agent: asset.id,
+        agent: agent.id,
         expert: asset.name,
         model: cat.model,
         teacher: cat.teacher,
@@ -280,7 +367,7 @@ export function trainingApi(dataDir, project, account) {
         now,
         now,
         JSON.stringify(meta),
-        asset.content,
+        original(asset),
       )
       return { id: uid }
     }
@@ -306,6 +393,7 @@ export function trainingApi(dataDir, project, account) {
     if (action === 'cancel') {
       check(['queued', 'running'].includes(j.state), '任务已结束', 409)
       run('UPDATE jobs SET state=? WHERE id=?', j.state === 'queued' ? 'cancelled' : 'stopping', job)
+      if (j.state === 'running') active.get(j.node)?.stop()
       return { ok: true }
     }
     check(j.state === 'review', '没有可审核的候选版本', 409)
@@ -316,18 +404,23 @@ export function trainingApi(dataDir, project, account) {
     check(action === 'publish' && b.confirm === job, '请确认本次发布', 409)
     const db = p.current(),
       previous = read(p.latest)
-    const a = db.assets.find((x) => x.id === info.agent && x.type === 'Agent')
+    const kind = info.kind || 'Agent'
+    const a = db.assets.find((x) => x.id === (info.skill || info.agent) && x.type === kind)
     check(
       db.revision === info.revision &&
         (previous?.revision || 0) === info.published &&
-        a?.content === j.original,
+        a &&
+        original(a) === j.original,
       '项目草稿或发布版本已变化，已阻止覆盖，请重新训练',
       409,
     )
-    const whole = !previous || !p.hasAgent(previous, a.id)
+    const whole = !previous || !p.hasAsset(previous, kind, a.id)
     check(whole === info.whole && b.whole === whole, '请核对发布范围', 409)
     const next = structuredClone(db)
-    next.assets.find((x) => x.id === a.id).content = j.candidate
+    replaceBody(
+      next.assets.find((x) => x.id === a.id),
+      j.candidate,
+    )
     next.revision++
     const report = JSON.parse(j.report)
     const input = {
@@ -350,7 +443,16 @@ export function trainingApi(dataDir, project, account) {
     // On a dirty draft, rebuild from the public snapshot to leave unrelated edits private.
     const detached = !whole && previous.draft !== db.revision
     const release = detached ? { ...next, ...p.snapshot(p.find(previous.revision), true) } : next
-    if (detached) release.assets.find((x) => x.id === a.id).content = j.candidate
+    if (detached) {
+      const published = release.assets.find((x) => x.id === a.id)
+      if (kind === 'Skill')
+        check(
+          skillBundleKey(a) === skillBundleKey(published),
+          'Skill 草稿的文件头或附件与已发布版本不同，请先单独发布这些更改并重新训练',
+          409,
+        )
+      replaceBody(published, j.candidate)
+    }
     p.save(next, db.assets)
     try {
       version = p.publish(release, input, undefined, detached)
@@ -372,12 +474,12 @@ export function trainingApi(dataDir, project, account) {
           '需要 POST JSON',
           405,
         )
-      const b = get ? {} : await body(req, node ? 4 * 1024 * 1024 : 32768)
+      const b = get ? {} : await body(req, node ? 20 * 1024 * 1024 : 32768)
       check(b && typeof b === 'object', '数据无效')
       expire()
       if (node) {
         check(!get, '需要 POST', 405)
-        return sendJson(res, 200, worker(req, b))
+        return sendJson(res, 200, await worker(req, b))
       }
       if (req.headers.origin) check(new URL(req.headers.origin).host === req.headers.host, '来源不匹配', 403)
       check(account.session(req), '请重新登录', 401)
@@ -392,6 +494,16 @@ export function trainingApi(dataDir, project, account) {
       })
     }
   }
-  route.close = () => sql.close()
+  route.close = () => {
+    closing = true
+    for (const t of active.values()) {
+      t.stop()
+      run(
+        "UPDATE jobs SET state='failed',reason='后台已停止' WHERE id=? AND state IN ('running','stopping')",
+        t.job,
+      )
+    }
+    sql.close()
+  }
   return route
 }

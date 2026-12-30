@@ -51,7 +51,9 @@ def session(cfg, model, remote, prompt, task, debug=False):
                 require(0 < size <= 16_000_000, "请求长度异常")
                 body = json.loads(self.rfile.read(size))
                 messages = body["messages"]
-                tools = [t for t in body["tools"] if t["function"]["name"] in TOOLS]
+                skill = cfg.get("desktop", {}).get("skill")
+                allowed = TOOLS | ({"studio_read_resource"} if skill else set())
+                tools = [t for t in body["tools"] if t["function"]["name"] in allowed]
                 names = {t["function"]["name"] for t in tools}
                 require("rw_exec" in names, "没有挂载 Remote 执行工具")
                 if not steps:
@@ -59,7 +61,16 @@ def session(cfg, model, remote, prompt, task, debug=False):
                         m["content"] for m in messages if m["role"] == "system"
                     )
                     require(
-                        text.count(prompt) == 1 and remote in str(messages),
+                        (
+                            any(
+                                "本题已启用技能 " in str(m["content"])
+                                and prompt in str(m["content"])
+                                for m in messages if m["role"] == "user"
+                            )
+                            if skill else text.count(prompt) == 1
+                        )
+                        and (not skill or cfg["desktop"]["agent"] in text)
+                        and remote in str(messages),
                         "专家正文或 SSH 工作区未正确装配",
                     )
                 for m in messages:
@@ -168,6 +179,15 @@ def session(cfg, model, remote, prompt, task, debug=False):
             target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
         )
         loop.start()
+        if cfg.get("desktop"):
+            from .desktop import exchange
+            try:
+                result = exchange(cfg, srv, ticket, remote, prompt, task, started, errors)
+                require(steps, "DSH 未发起模型请求")
+                return dict(status=result, steps=steps, seconds=round(time.monotonic()-started,1))
+            finally:
+                srv.shutdown()
+                loop.join()
         env = {
             k: v
             for k, v in os.environ.items()

@@ -1,5 +1,6 @@
 /config*.json
 !/config.live.example.json
+!/config.desktop.example.json
 /*.node.json
 /.env*
 /keys/

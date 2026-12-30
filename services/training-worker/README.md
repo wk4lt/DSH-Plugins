@@ -1,18 +1,22 @@
-# DSH Optimizer 0.2.0 · 远程研发任务试用版
+# Studio 服务器训练组件
 
-网页模式使用 worker.py，参见 [升级与使用.md](../升级与使用.md)。下文说明运行环境和单独调用 run.py 的方法。
+使用 DSH Studio 插件时，请先阅读 [升级与使用.md](../升级与使用.md) 并使用 config.desktop.example.json。Windows 无需安装 Python。服务器负责模型请求、GEPA、样本准备和验收。旧版独立执行端仍可使用，下面的独立运行命令仅供维护旧节点参考。
 
-本版用完整 DSH Native 会话在独立 Linux 目录执行任务。Windows 负责调度，dsh-remote 通过 SSH 操作 Linux，GEPA 根据多道题的结果改写 Agent 正文。不会连接现有桌面窗口，单独运行 run.py 不会向 Studio 发布。实际训练使用 live。旧的 demo 是无网络的流程演示，train 是首轮回放，详见《首轮回放.md》。
+## 从源码准备训练环境
 
-## 从 GitHub 源码准备训练环境
+后台离线 ZIP 已包含 `wheels/gepa-0.1.4-py3-none-any.whl`，可跳过此步。从源码部署时，进入 `services/training-worker`，在能访问可信 Python 镜像的机器上按固定版本和哈希下载 wheel，再将 `wheels` 目录复制到内网同一位置。
 
-源码仓库不存放二进制依赖。在能访问可信 PyPI 镜像的机器上，进入 `services/training-worker` 执行以下命令，将生成的 wheels 目录一起带入内网。已有 alpha.7 或 alpha.8 离线包时，也可直接沿用包中的 wheels 目录。
-
-```powershell
-py -3.12 -m pip download --no-deps --only-binary=:all: --require-hashes -r requirements-wheel.txt -d wheels
+```sh
+python3.12 -m pip download --no-deps --only-binary=:all: --require-hashes -r requirements-wheel.txt -d wheels
 ```
 
-当前仓库的桌面插件为 Remote 0.1.20。训练进程按已验证的版本独立运行。请在另一个临时目录准备 `plugins/software-workflow`（从本仓库复制）与 `plugins/dsh-remote`（从 [Remote 0.1.19](../../downloads/dsh-remote-0.1.19.zip?raw=true) 解压，确认 package.json 位于此目录）。将此临时目录作为下文 prepare_runtime.py 的仓库参数，保留日常桌面环境。请勿将部署配置、绑定文件、密钥、日志或内部样本提交到公共仓库。
+将 [config.desktop.example.json](config.desktop.example.json) 复制到仓库外的私有位置。按[升级与使用](../升级与使用.md)配置服务器并在客户端配对。插件节点使用 Studio 1.3.0-alpha.11 和 Remote 0.1.20，无需在 Windows 运行下方的旧版命令。不要提交配置、密钥、配对文件、运行日志或内部样本。
+
+## 旧版独立执行端 0.2.0
+
+仅维护已有独立节点时需要本节。旧版运行时固定使用 [Studio 1.3.0-alpha.10](https://github.com/wk4lt/DSH-Plugins/tree/23bab91cf82b72ad504571034476e188d307958f/plugins/software-workflow) 和 [Remote 0.1.19](../../downloads/dsh-remote-0.1.19.zip?raw=true)。请在独立目录中按这两个版本准备源码，不要直接将当前主分支传给 `prepare_runtime.py`。
+
+本版用完整 DSH Native 会话在独立 Linux 目录执行任务。Windows 负责调度，dsh-remote 通过 SSH 操作 Linux，GEPA 根据多道题的结果改写 Agent 正文。不会连接现有桌面窗口，单独运行 run.py 不会向 Studio 发布。实际训练使用 live。旧的 demo 是无网络的流程演示，train 是首轮回放，详见《首轮回放.md》。
 
 ## 一道题如何判分
 
@@ -30,7 +34,7 @@ py -3.12 -m pip download --no-deps --only-binary=:all: --require-hashes -r requi
 
 ## 运行条件
 
-- 调度端使用 Windows PowerShell 7、Python 3.10–3.14（建议 3.12）、Node 24 和 OpenSSH 客户端。Linux 调度端也可使用。GEPA 0.1.4 的 wheel 在离线包中已附带，源码安装见上文。
+- 调度端使用 Windows PowerShell 7、Python 3.10–3.14（建议 3.12）、Node 24 和 OpenSSH 客户端。Linux 调度端也可使用。GEPA 0.1.4 的 wheel 已附带，无需 pip。
 - 使用独立的 DSH 0.2.2-rc.5 Web 运行进程，复用 Studio 1.3.0-alpha.10 与 Remote 0.1.19 的实际模块。每次任务创建临时 DSH_HOME、新会话和远程目录，按序执行。不会使用个人配置、正式工作区、本地镜像或已经登录的会话。只使用 Studio Native 角色装配、固定 context 与远程开发工具，尚未加载个人 Skill、MCP、Workflow 和 PTC。
 - 两个 Linux 普通账号需有 python3（3.9+）、bash 和对应工具链。worker 负责写代码和跑公开测试。judge 负责接收独立验收。可同机分账号，权限必须隔离，也可使用独立验收机。样例需 g++ 和 C++17。
 - 训练会执行模型给出的远程 shell 命令。临时目录并不限制 shell 的访问范围。worker 必须是可重置、低权限、没有业务凭据和生产访问的测试环境，限制网络、资源和进程，禁止访问真实仓库历史、其他任务答案或验收账号。不对生产开发机使用。超时或强制中断后需检查遗留远程进程与临时目录。
