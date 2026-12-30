@@ -1,8 +1,10 @@
-# DSH Studio 插件 1.3.0-alpha.10
+# DSH Studio 插件 1.3.0-alpha.11
 
-适配 DSH **0.2.2-rc.5**，保留安装标识 `@wk4lt/dsh-software-workflow`。建议使用 Node.js 24，配套 [Studio 后台 1.3.0-alpha.5](../../services/project-config-mcp/README.md)。不需要迁移已有的 HTTP v2 项目或更新 Remote。
+适配 DSH 0.2.2-rc.5，保留安装标识 `@wk4lt/dsh-software-workflow`。训练节点需要 Studio 后台 1.3.0-alpha.9、dsh-remote 0.1.20 和完整的 DSH 运行模块。建议使用 Node.js 24。
 
-**本版变化**　在 Skill 分类、搜索结果和「已选」中，鼠标停留约 350 毫秒或使用键盘聚焦技能即可查看说明。移开鼠标或按 Esc 收起。提示来自已发布的 SKILL.md 文件头中的 description，支持多行文本，最多预览 360 个字符。未填写时显示「该技能暂未提供描述」。仅悬停不会选中技能、连接 MCP 或下载技能正文。无需升级后台和 Remote。
+**训练节点**　在设置 → DSH Studio 里选择专用 Remote 机器并用一次性配对码启动。每题使用独立 DSH 会话，GEPA 在服务器运行。确认后才启动节点。详见插件包内的 Windows 安装说明。
+
+**技能预览**　在 Skill 分类、搜索结果和「已选」中，鼠标停留约 350 毫秒或使用键盘聚焦技能即可查看说明。移开鼠标或按 Esc 收起。提示来自已发布的 SKILL.md 文件头中的 description，支持多行文本，最多预览 360 个字符。未填写时显示「该技能暂未提供描述」。仅悬停不会选中技能、连接 MCP 或下载技能正文。
 
 **选择界面**　新会话和会话顶栏固定显示「DSH Studio」，沿用 Preset 的透明底、主题文字和悬停样式。打开后按分类浏览，或跨分类搜索名称、目录和类型。勾号代表已选，「已选」包含自动挂载的依赖。展开「已挂载技能」可核对斜杠命令。
 

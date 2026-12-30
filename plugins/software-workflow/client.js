@@ -113,6 +113,129 @@ window.__ModuleLoader__.load({
         ),
       )
     }
+    function TrainingNode() {
+      const [state, setState] = useState(null),
+        [code, setCode] = useState(''),
+        [id, choose] = useState(''),
+        [ok, confirm] = useState(false),
+        [error, warn] = useState(''),
+        [busy, lock] = useState(false)
+      useEffect(() => {
+        let open = true
+        const load = () =>
+          request({ action: 'trainingStatus' })
+            .then((v) => {
+              if (open) setState(v)
+            })
+            .catch((e) => {
+              if (open) warn(e.message)
+            })
+        load()
+        const timer = setInterval(load, 2500)
+        return () => {
+          open = false
+          clearInterval(timer)
+        }
+      }, [])
+      const selected = state?.machine || id
+      async function act(action) {
+        lock(true)
+        warn('')
+        try {
+          const v = await request({
+            action,
+            url: state.url,
+            confirm: ok,
+            machine: selected,
+            code: code.trim(),
+          })
+          setState(v)
+          setCode('')
+          confirm(false)
+        } catch (e) {
+          warn(e.message)
+        } finally {
+          lock(false)
+        }
+      }
+      const label = state?.message
+        ? '连接异常'
+        : state?.active
+          ? '执行中'
+          : state?.job
+            ? '验收或优化中'
+            : state?.running
+              ? '等待任务'
+              : state?.paired
+                ? '已暂停'
+                : '未配对'
+      return h(
+        'section',
+        { style: { ...grid, borderTop: '1px solid #8884', paddingTop: 16 } },
+        h(
+          'div',
+          { style: { ...row, justifyContent: 'space-between' } },
+          h('strong', null, '训练节点'),
+          h('span', { role: 'status' }, label),
+        ),
+        state?.url
+          ? h('small', null, state.url + ' · ' + (state.paired || '在后台的训练中心生成一次性配对码'))
+          : h('small', null, '请先启用并保存 Studio 连接。'),
+        state?.url &&
+          h(
+            'select',
+            {
+              style: field,
+              value: selected,
+              disabled: busy || !!state.paired,
+              onChange: (e) => {
+                choose(e.target.value)
+                confirm(false)
+              },
+            },
+            h('option', { value: '' }, '选择 Remote 隔离机'),
+            ...state.machines.map((m) => h('option', { key: m.id, value: m.id }, m.label)),
+          ),
+        state?.url &&
+          !state.machines.length &&
+          h('small', null, '请在 Remote 中用 SSH 私钥连接专用测试机并核对主机指纹。'),
+        state?.url &&
+          !state.paired &&
+          h('input', {
+            type: 'password',
+            autoComplete: 'off',
+            placeholder: '10 分钟内有效的配对码',
+            value: code,
+            style: field,
+            onChange: (e) => setCode(e.target.value),
+          }),
+        state?.url &&
+          !state.running &&
+          h(
+            'label',
+            null,
+            h('input', { type: 'checkbox', checked: ok, onChange: (e) => confirm(e.target.checked) }),
+            ' 我确认这是可丢弃的隔离环境，允许该后台分派任务并由 DSH 在远端执行命令。命令与输出会传回后台。',
+          ),
+        state?.job && h('small', null, '任务 ' + state.job + ' · 详细过程见后台训练中心'),
+        h(
+          'div',
+          { style: row },
+          state?.running
+            ? button('停止接单并中止当前训练', () => act('trainingStop'), busy)
+            : state?.url &&
+                button(
+                  state.paired ? '启动节点' : '配对并启动',
+                  () => act(state.paired ? 'trainingStart' : 'trainingPair'),
+                  busy || !ok || !selected || (!state.paired && !code.trim()),
+                  true,
+                ),
+          state?.paired && !state.running && button('清除本机配对', () => act('trainingForget'), busy),
+        ),
+        h('small', null, '重启 DSH 后需手动启动。更换电脑前，请同时在后台解除配对。'),
+        (error || state?.message) && h('div', { role: 'alert' }, error || state.message),
+      )
+    }
     function ProjectSettings() {
       const [c, set] = useState(null),
         [msg, say] = useState(''),
@@ -195,6 +318,7 @@ window.__ModuleLoader__.load({
         ),
         h('div', { role: 'status' }, msg),
         h('small', null, '在对话中选择项目，按需读取所选资产。现有对话保留已选版本。'),
+        h(TrainingNode),
         h(McpCredential),
       )
     }
@@ -370,14 +494,27 @@ window.__ModuleLoader__.load({
     `
     function glyph(kind) {
       const size = kind === 'chevron' ? 14 : 16
-      return h('svg', {
-        width: size, height: size, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
-        strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
-      }, h('path', { d: {
-        studio: 'M8 1.5 15 5 8 8.5 1 5Z M1 8l7 3.5L15 8 M1 11l7 3.5 7-3.5',
-        chevron: 'M3.5 6 8 10.5 12.5 6',
-        check: 'M2.5 8.5 6 12l7.5-8',
-      }[kind] }))
+      return h(
+        'svg',
+        {
+          width: size,
+          height: size,
+          viewBox: '0 0 16 16',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.4,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': true,
+        },
+        h('path', {
+          d: {
+            studio: 'M8 1.5 15 5 8 8.5 1 5Z M1 8l7 3.5L15 8 M1 11l7 3.5 7-3.5',
+            chevron: 'M3.5 6 8 10.5 12.5 6',
+            check: 'M2.5 8.5 6 12l7.5-8',
+          }[kind],
+        }),
+      )
     }
 
     // One top-layer hint for the whole picker, outside the scrolling list.
@@ -425,15 +562,25 @@ window.__ModuleLoader__.load({
         }, 350)
       }
       return {
-        element: supported && h('div', { className: 'wk-skill-tip', role: 'tooltip', popover: 'manual', ref: tip }),
+        element:
+          supported && h('div', { className: 'wk-skill-tip', role: 'tooltip', popover: 'manual', ref: tip }),
         wrap(id, description, button) {
           if (!supported) return h('div', { key: id, className: 'wk-skill-row', title: description }, button)
-          return h('div', {
-            key: id, className: 'wk-skill-row',
-            onMouseEnter: (e) => show(e.currentTarget, description),
-            onFocus: (e) => { if (e.target.matches(':focus-visible')) show(e.currentTarget, description) },
-            onMouseLeave: hide, onBlur: hide, onPointerDown: hide,
-          }, button)
+          return h(
+            'div',
+            {
+              key: id,
+              className: 'wk-skill-row',
+              onMouseEnter: (e) => show(e.currentTarget, description),
+              onFocus: (e) => {
+                if (e.target.matches(':focus-visible')) show(e.currentTarget, description)
+              },
+              onMouseLeave: hide,
+              onBlur: hide,
+              onPointerDown: hide,
+            },
+            button,
+          )
         },
       }
     }
@@ -450,48 +597,102 @@ window.__ModuleLoader__.load({
       const term = query.trim().toLowerCase()
       const hint = useSkillHint(view, current, term)
       const items = term
-        ? view.assets.filter((a) => [a.type, a.name, a.folder].some(
-            (s) => s && String(s).toLowerCase().includes(term),
-          ))
+        ? view.assets.filter((a) =>
+            [a.type, a.name, a.folder].some((s) => s && String(s).toLowerCase().includes(term)),
+          )
         : groups.get(current)
       const mixed = term || current === '已选'
-      const note = term ? '搜索结果 · ' + items.length
-        : current === '已选' ? '当前会话已选'
+      const note = term
+        ? '搜索结果 · ' + items.length
+        : current === '已选'
+          ? '当前会话已选'
           : current + (['Agent', 'Workflow'].includes(current) ? ' · 单选' : ' · 多选')
-      return h('div', { style: grid },
+      return h(
+        'div',
+        { style: grid },
         hint.element,
         h('input', {
-          type: 'search', style: field, value: query, placeholder: '搜索全部资产的名称、目录或类型',
-          'aria-label': '搜索全部资产', onChange: (e) => search(e.target.value),
+          type: 'search',
+          style: field,
+          value: query,
+          placeholder: '搜索全部资产的名称、目录或类型',
+          'aria-label': '搜索全部资产',
+          onChange: (e) => search(e.target.value),
         }),
-        h('div', { className: 'wk-browser' },
-          h('nav', { className: 'wk-nav', 'aria-label': '资产分类' },
-            ...Array.from(groups, ([type, group]) => h('button', {
-              key: type, type: 'button', className: 'wk-choice', 'aria-pressed': !term && current === type,
-              onClick: () => { pick(type); search('') },
-            }, type, h('small', null, group.length))),
+        h(
+          'div',
+          { className: 'wk-browser' },
+          h(
+            'nav',
+            { className: 'wk-nav', 'aria-label': '资产分类' },
+            ...Array.from(groups, ([type, group]) =>
+              h(
+                'button',
+                {
+                  key: type,
+                  type: 'button',
+                  className: 'wk-choice',
+                  'aria-pressed': !term && current === type,
+                  onClick: () => {
+                    pick(type)
+                    search('')
+                  },
+                },
+                type,
+                h('small', null, group.length),
+              ),
+            ),
           ),
-          h('div', { style: { minWidth: 0 } },
+          h(
+            'div',
+            { style: { minWidth: 0 } },
             h('div', { className: 'wk-note', 'aria-live': 'polite' }, note),
-            h('div', { className: 'wk-items', key: term || current },
-              !items.length && h('div', { className: 'wk-note' },
-                term ? '未找到匹配的资产' : current === '已选' ? '暂未选择资产' : '此分类暂无资产'),
+            h(
+              'div',
+              { className: 'wk-items', key: term || current },
+              !items.length &&
+                h(
+                  'div',
+                  { className: 'wk-note' },
+                  term ? '未找到匹配的资产' : current === '已选' ? '暂未选择资产' : '此分类暂无资产',
+                ),
               ...items.map((a) => {
                 const locked = a.type === 'Agent' && (view.preset?.locked || !view.preset?.available)
-                const status = required.has(a.id) ? (a.type === 'MCP' ? '依赖' : '专家必需')
-                  : a.auto ? (view.excluded?.includes(a.id) ? '默认已关' : '项目默认')
-                    : locked ? (view.preset?.locked ? '本会话已锁定' : '当前预设不可选') : ''
+                const status = required.has(a.id)
+                  ? a.type === 'MCP'
+                    ? '依赖'
+                    : '专家必需'
+                  : a.auto
+                    ? view.excluded?.includes(a.id)
+                      ? '默认已关'
+                      : '项目默认'
+                    : locked
+                      ? view.preset?.locked
+                        ? '本会话已锁定'
+                        : '当前预设不可选'
+                      : ''
                 const detail = [mixed && a.type, a.folder, status].filter(Boolean).join(' · ')
                 const description = a.type === 'Skill' ? a.description || '该技能暂未提供描述。' : undefined
-                const item = h('button', {
-                  type: 'button', key: a.id, className: 'wk-choice', 'aria-pressed': active.has(a.id),
-                  title: description ? undefined : [a.folder, a.id].filter(Boolean).join(' / '),
-                  'aria-description': description,
-                  disabled: busy || required.has(a.id) || locked,
-                  onClick: () => choose(a),
-                }, h('span', { style: { minWidth: 0, overflowWrap: 'anywhere' } },
-                  a.name, detail && h('small', null, detail)),
-                  active.has(a.id) && h('span', { style: { display: 'flex', flex: 'none' } }, glyph('check')))
+                const item = h(
+                  'button',
+                  {
+                    type: 'button',
+                    key: a.id,
+                    className: 'wk-choice',
+                    'aria-pressed': active.has(a.id),
+                    title: description ? undefined : [a.folder, a.id].filter(Boolean).join(' / '),
+                    'aria-description': description,
+                    disabled: busy || required.has(a.id) || locked,
+                    onClick: () => choose(a),
+                  },
+                  h(
+                    'span',
+                    { style: { minWidth: 0, overflowWrap: 'anywhere' } },
+                    a.name,
+                    detail && h('small', null, detail),
+                  ),
+                  active.has(a.id) && h('span', { style: { display: 'flex', flex: 'none' } }, glyph('check')),
+                )
                 return description ? hint.wrap(a.id, description, item) : item
               }),
             ),
@@ -608,15 +809,24 @@ window.__ModuleLoader__.load({
         'div',
         { className: 'wk-studio' },
         h('style', null, studioStyles),
-        h('button', {
-          type: 'button', className: 'wk-trigger', 'aria-haspopup': 'dialog',
-          'aria-expanded': open, 'aria-label': 'DSH Studio',
-          onClick: () => {
-            modal.current.showModal()
-            toggle(true)
-            act('list')
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'wk-trigger',
+            'aria-haspopup': 'dialog',
+            'aria-expanded': open,
+            'aria-label': 'DSH Studio',
+            onClick: () => {
+              modal.current.showModal()
+              toggle(true)
+              act('list')
+            },
           },
-        }, glyph('studio'), h('span', null, 'DSH Studio'), glyph('chevron')),
+          glyph('studio'),
+          h('span', null, 'DSH Studio'),
+          glyph('chevron'),
+        ),
         h(
           'dialog',
           {
@@ -725,12 +935,20 @@ window.__ModuleLoader__.load({
                           h(
                             'details',
                             { style: { overflowWrap: 'anywhere' } },
-                            h('summary', { style: { cursor: 'pointer' } }, '已挂载技能 · ' + view.skillNames.length + ' 项'),
-                            h('small', null, view.skillNames
+                            h(
+                              'summary',
+                              { style: { cursor: 'pointer' } },
+                              '已挂载技能 · ' + view.skillNames.length + ' 项',
+                            ),
+                            h(
+                              'small',
+                              null,
+                              view.skillNames
                                 .map((name) =>
                                   view.slashNames?.includes(name) ? '/' + name : name + '（不可手动调用）',
                                 )
-                                .join('、')),
+                                .join('、'),
+                            ),
                           ),
                         h('small', null, '当前目录 · ' + (preset.cwd || '未知')),
                         !preset.consistent &&
@@ -807,7 +1025,13 @@ window.__ModuleLoader__.load({
                               busy || !selected.length,
                             ),
                           ),
-                          h(AssetPicker, { key: project + ':' + view.revision, view, selected, choose, busy }),
+                          h(AssetPicker, {
+                            key: project + ':' + view.revision,
+                            view,
+                            selected,
+                            choose,
+                            busy,
+                          }),
                           !!view.mcps?.length &&
                             h(
                               'section',

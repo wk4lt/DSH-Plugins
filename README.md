@@ -8,13 +8,53 @@
 | [远程工作区](plugins/dsh-remote) | 映射本地与 SSH 目录，支持后台全量上传、下载、取消及进度恢复。 |
 | [DSH Studio 后台](services/project-config-mcp) | 管理项目草稿和 MCP 服务、复制关联资产、导入和预览 Skill 文件夹或 ZIP，发布、对比、恢复和回滚项目版本。 |
 
-## DSH Studio 插件 1.3.0-alpha.10
+## 插件下载与安装
+
+两个客户端插件统一使用 npm 格式的 `.tgz`，适配 DSH `0.2.2-rc.5`。按需安装，无需解压。Studio 后台仍单独部署。
+
+| 插件 | 版本 | 安装包 |
+| --- | --- | --- |
+| Remote | 0.1.20 | [wk4lt-dsh-remote-0.1.20.tgz](https://github.com/wk4lt/DSH-Plugins/raw/refs/heads/main/downloads/wk4lt-dsh-remote-0.1.20.tgz) |
+| DSH Studio | 1.3.0-alpha.11 | [wk4lt-dsh-software-workflow-1.3.0-alpha.11.tgz](https://github.com/wk4lt/DSH-Plugins/raw/refs/heads/main/downloads/wk4lt-dsh-software-workflow-1.3.0-alpha.11.tgz) |
+
+1. 下载后放在运行 DSH 的电脑上，保留原文件和路径。更新第三方插件时，先在对应的 DSH 配置中卸载旧版。首次安装跳过卸载。
+2. 打开「插件 → 添加插件」，在「包名或地址」粘贴一个安装包的绝对路径，不加引号。使用内网时在「安装源」选择可用的公司 npm 镜像。安装仍需解析依赖。
+3. 点击「安装 → 立即启用」。需要两个插件时建议先装 Remote，再装 Studio。若界面提示重启，请重启 DSH 并在「已安装插件」核对版本。
+
+假设两个包保存在 Windows 的 `D:\DSH-Plugins`，每次填入下面一行。
+
+```text
+D:\DSH-Plugins\wk4lt-dsh-remote-0.1.20.tgz
+D:\DSH-Plugins\wk4lt-dsh-software-workflow-1.3.0-alpha.11.tgz
+```
+
+DSH Web 读取服务端文件系统。浏览器与服务端分开部署时，先把文件放到服务端，再填写服务端绝对路径。
+
+## 一键打包
+
+准备完整仓库及 Node.js 24（含 npm）。Windows 双击仓库根目录的 [Pack-Plugins.cmd](Pack-Plugins.cmd)，成功后自动打开 `dist` 文件夹。脚本使用本地源码，不需要先运行 `npm install`，也不会上传文件或修改 DSH 配置。
+
+在 Windows、Linux 或 macOS 上都可以从仓库根目录运行以下命令。第一行打包两个插件，后两行分别只打包一个。
+
+```sh
+node scripts/pack-plugins.mjs
+node scripts/pack-plugins.mjs dsh-remote
+node scripts/pack-plugins.mjs software-workflow
+```
+
+输出文件名取自各插件的 `package.json`。重复打包会替换 `dist` 下同名文件，保留其他版本。发布新版时先更新版本号，验收后将对应文件放进 `downloads/` 并更新上面的链接。安装时建议从固定目录引用，避免清理构建输出影响后续重装。
+
+手工打包可以进入 `plugins/dsh-remote` 或 `plugins/software-workflow`，分别运行 `npm pack --ignore-scripts`。每个包都应包含 `package/package.json`、`package/cordis.patch.yml` 和该插件的运行文件。不要把整个 `plugins` 目录压成一个包，也不要把 ZIP 改名为 TGZ。
+
+## DSH Studio 插件 1.3.0-alpha.11
+
+新增客户端训练节点。在「设置 → DSH Studio」选择专用 Remote 机器，使用一次性配对码启动。此功能需要 Studio 后台 `1.3.0-alpha.9`、Remote `0.1.20` 和完整的 DSH 运行模块。仓库当前后台为 `1.3.0-alpha.8`，下文的独立训练执行端仍使用该版本的部署方式。
 
 在 Skill 列表、搜索结果和「已选」中，鼠标停留约 350 毫秒或用键盘聚焦技能，即可预览 `SKILL.md` 的 `description`。移开鼠标或按 Esc 收起。预览使用项目目录中的描述，无需勾选技能或下载正文。
 
-新会话和会话顶栏固定显示「DSH Studio」，入口沿用原生 Preset 样式。打开后按分类浏览，或按名称、目录、类型跨分类搜索。「已选」列出当前会话选择和自动挂载的依赖。仅需更新插件，后台和 Remote 可保持原版本。
+新会话和会话顶栏固定显示「DSH Studio」，入口沿用原生 Preset 样式。打开后按分类浏览，或按名称、目录、类型跨分类搜索。「已选」列出当前会话选择和自动挂载的依赖。
 
-适配 DSH `0.2.2-rc.5`，配套项目服务 `1.3.0-alpha.8` 和 Remote `0.1.20`，建议使用 Node.js 24。项目修改先保存为草稿，发布后才对插件可见。
+项目修改先保存为草稿，发布后才对插件可见。
 
 技能沿用 `SKILL.md` 中的名称，例如 `/executing-plans`。后台「版本管理」可编辑版本名称和发布说明、比较任意两个版本、恢复到草稿、回滚和删除历史版本。详见[版本管理与存储](services/project-config-mcp/README.md#版本管理)。
 
@@ -53,16 +93,9 @@ node services/project-config-mcp/server.js
 
 默认监听 `0.0.0.0:3900`。仅在本机体验时可加 `--host 127.0.0.1`。多人部署请使用 HTTPS 和独立的 `READ_TOKEN`。插件只填读取密钥。未设置任何读取凭据时，已发布资产仍可匿名读取。旧 `ADMIN_TOKEN` 不再提供管理权限，仅作为兼容读取密钥的最后回退项。
 
-### 安装 Studio 插件
+### 配置 Studio 插件
 
-在仓库根目录使用 DSH Web 对应的 CLI 安装。已经通过 `file:` 安装旧版的用户，拉取源码后还需替换 profile 中的旧插件副本。
-
-```sh
-dsh plugin --profile web add file:./plugins/software-workflow
-dsh web
-```
-
-在「设置 → DSH Studio」启用插件，填写服务根地址和读取密钥，测试并保存。本机可填 `http://127.0.0.1:3900`，其他电脑请填写服务器实际 IP 或域名，无需追加 `/mcp`。Windows Desktop 的安装与更新命令见[插件安装说明](plugins/software-workflow/README.md#安装)。
+按[插件下载与安装](#插件下载与安装)安装客户端。在「设置 → DSH Studio」启用插件，填写服务根地址和读取密钥，测试并保存。本机可填 `http://127.0.0.1:3900`，其他电脑请填写服务器实际 IP 或域名，无需追加 `/mcp`。Windows Desktop 的安装与更新命令见[插件安装说明](plugins/software-workflow/README.md#安装)。
 
 ### 第一次使用
 
@@ -89,24 +122,13 @@ node services/project-config-mcp/server.js --data-dir /path/to/old-data
 
 ## dsh-remote 0.1.20
 
-[下载 dsh-remote-0.1.20.zip](downloads/dsh-remote-0.1.20.zip?raw=true) · [Windows 安装与升级说明](plugins/dsh-remote/README.md#安装)
+[下载并安装 Remote TGZ](#插件下载与安装) · [Windows 安装与升级说明](plugins/dsh-remote/README.md#安装)
 
 服务器列表和编辑弹窗现在会显示 SSH 测试失败的具体原因。修改配置后，旧请求的结果不会覆盖新测试。在 better-sidebar 的远程工作区右键点击文件或目录，菜单会紧贴选中行，底部空间不足时向上展开。
 
-Remote 直接加载随包的 ssh2，并通过配置的 npm 镜像安装 `asn1` 和 `bcrypt-pbkdf`，修复旧链接可能导致的启动失败。退出 Desktop 后，解压到新目录并在含 `plugins` 的目录执行以下命令。原路径覆盖升级时先移除旧版 Remote，无需删除整个 profile 的锁文件。
-
-```powershell
-dsh plugin --profile desktop add file:./plugins/dsh-remote
-```
+Remote 直接加载随包的 ssh2，并通过配置的 npm 镜像安装 `asn1` 和 `bcrypt-pbkdf`，修复旧链接可能导致的启动失败。从旧版升级无需删除整个 profile 的锁文件。
 
 适配 **DSH 0.2.2-rc.5**。全量下载和侧栏目录下载遇到符号链接、命名管道等特殊文件时会跳过这些条目，继续下载普通文件，完成后显示跳过数量。被跳过的条目不会覆盖本地同名文件。上传规则保持不变。
-
-在仓库根目录执行以下命令安装 Web 插件。通过 `file:` 安装旧版的用户需要[重新安装插件](plugins/dsh-remote/README.md#安装)，仅更新源码不会替换已安装的副本。
-
-```sh
-dsh plugin --profile web add file:./plugins/dsh-remote
-dsh web
-```
 
 从「添加工作区 → 远程」选择已保存的目录映射，新会话直接使用真实本地镜像目录。旧会话保持原路径。可从会话顶部的主机菜单发起全量传输。**同名文件直接覆盖，目标端独有文件保留。** 远端支持 Python 3.7+ 和所需标准库时使用 Tar + gzip 流，否则回退到 SFTP。可以关闭面板后重新查看进度，连接异常时先查询任务结果，避免重复覆盖。
 

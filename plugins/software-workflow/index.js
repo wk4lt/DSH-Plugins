@@ -1,3 +1,4 @@
+import { training } from './training.js'
 import { connections, approval } from './mcp.js'
 import { randomUUID } from 'node:crypto'
 import { flowView } from './workflow.js'
@@ -366,7 +367,9 @@ export async function apply(ctx) {
   const config = settings(home),
     cache = new Cache()
   const api = studio(ctx, cache, config.current, sources)
+  const node = training(home, config.current)
   async function handle(body) {
+    if (body.action?.startsWith('training')) return node.handle(body)
     if (body.action === 'mcpCredential') return config.handle(body)
     if (['settings', 'save', 'test'].includes(body.action)) {
       if (body.action === 'save') {
@@ -375,12 +378,16 @@ export async function apply(ctx) {
       }
       const previous = config.current()
       const response = await config.handle(body)
-      if (body.action === 'save') await api.connectionChanged(previous)
+      if (body.action === 'save') {
+        if (previous?.url !== config.current()?.url) await node.stop()
+        await api.connectionChanged(previous)
+      }
       return response
     }
     return api.handle(body)
   }
   ctx.effect(() => async () => {
+    await node.stop()
     await Promise.allSettled(cache.pending.values())
     cache.db.close()
   })
