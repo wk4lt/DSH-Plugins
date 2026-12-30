@@ -6,7 +6,7 @@ permissions:
   contents: write
 jobs:
   publish:
-    if: github.repository == 'wk4lt/DSH-Plugins' && github.event.created && github.run_attempt == 1
+    if: github.repository == 'wk4lt/DSH-Plugins' && github.event.before == '4644520f9e07beb29d876b74c05096c6c85aa7b5' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -19,7 +19,7 @@ jobs:
         run: |
           set -euo pipefail
           for file in wk4lt-dsh-remote-0.1.20.tgz wk4lt-dsh-software-workflow-1.3.0-alpha.11.tgz; do
-            gh api "repos/$GH_REPO/contents/downloads/$file?ref=$TARGET" -H 'Accept: application/vnd.github.raw+json' > "$file"
+            gh api "repos/$GH_REPO/contents/downloads/$file?ref=$TARGET" --jq '.content' | base64 --decode > "$file"
           done
           cat > SHA256SUMS <<'EOF'
           1b5d6e7512bb48ae2538a53d5ecf100b71a0d87488f66b1e3f36c40ec2993cd6  wk4lt-dsh-remote-0.1.20.tgz
