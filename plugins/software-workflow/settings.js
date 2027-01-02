@@ -71,18 +71,27 @@ export function settings(home) {
         })
     } catch {}
   }
-  const info = () => ({ url: config.url, enabled: config.enabled, saved: !!config.token })
+  const tokenFile = () => join(dir, 'mcp-tokens.json')
+  const savedMcpUrls = () => {
+    try {
+      return Object.keys(tokens(tokenFile())).sort()
+    } catch {
+      return []
+    }
+  }
+  const info = () => ({ url: config.url, enabled: config.enabled, saved: !!config.token, mcpUrls: savedMcpUrls() })
   return {
     current: () => (config.enabled ? config : null),
     async handle({ action, url, enabled, token, clear }) {
       if (action === 'mcpCredential') {
-        const target = join(dir, 'mcp-tokens.json')
+        const target = tokenFile()
+        if (!url && clear !== true && !token) return { urls: savedMcpUrls() }
         const key = mcpEndpoint(url)
         const values = tokens(target)
         if (clear === true) delete values[key]
         else values[key] = bearer(token)
         save(target, values)
-        return { saved: clear !== true }
+        return { saved: clear !== true, urls: Object.keys(values).sort() }
       }
       if (action === 'settings') return info()
       const next = normalized({

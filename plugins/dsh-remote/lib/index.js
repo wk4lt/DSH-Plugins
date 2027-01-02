@@ -1239,7 +1239,103 @@ export async function apply(ctx, config) {
    *   reporting (`rw_info`) — session-scoped tools must refuse it instead,
    *   which is what {@link requireBinding} enforces.
    */
+  const trainingBindings = new Map()
+  const trainingBindingFor = (agent) => {
+    const id = agent?.id || agent?.session?.id
+    if (!id) return null
+    const spec = trainingBindings.get(id)
+    if (!spec) return null
+    const record = machines[machineIndex(spec.machineId)]
+    if (!record) return null
+    const machine = {
+      machineId: record.id,
+      host: record.host,
+      port: record.port || 22,
+      username: record.username,
+      alias: record.alias || '',
+    }
+    return {
+      pool: poolForMachine(machine),
+      ws: spec.remotePath,
+      host: machine.host,
+      username: machine.username,
+      port: machine.port,
+      alias: machine.alias,
+      machineId: machine.machineId,
+      mirrorDir: null,
+      mapping: null,
+      bound: true,
+      local: false,
+      training: true,
+      trainingSandbox: spec.sandboxMode || 'workspace-write',
+      envInit: spec.envInit || '',
+      machine,
+    }
+  }
+  const TRAINING_BRIDGE = Symbol.for('@wk4lt/dsh-remote/bridge')
+  const trainingBridge = {
+    listMachines() {
+      return machines.map((m) => ({
+        id: m.id,
+        host: m.host,
+        port: m.port || 22,
+        username: m.username || '',
+        alias: m.alias || '',
+        label:
+          (m.alias ? m.alias + ' · ' : '') +
+          (m.username || 'user') +
+          '@' +
+          m.host +
+          ':' +
+          (m.port || 22),
+      }))
+    },
+    bindSession(sessionId, opts) {
+      if (!sessionId || !opts?.machineId || !opts?.remotePath) {
+        throw new Error('dsh-remote training bridge: sessionId, machineId, and remotePath are required')
+      }
+      const record = machines[machineIndex(opts.machineId)]
+      if (!record) throw new Error('未找到指定的 Remote 机器，请先在 Remote 插件中配置')
+      trainingBindings.set(sessionId, {
+        machineId: record.id,
+        remotePath: normalizeRemotePath(opts.remotePath),
+        envInit: String(opts.envInit || '').trim(),
+        sandboxMode: REMOTE_SANDBOX_MODES.includes(opts.sandboxMode) ? opts.sandboxMode : 'workspace-write',
+      })
+      return () => trainingBindings.delete(sessionId)
+    },
+    async execOnMachine(machineId, command, { cwd = '', envInit = '', loginShell = true, timeoutMs = 60000, signal } = {}) {
+      const record = machines[machineIndex(machineId)]
+      if (!record) throw new Error('未找到指定的 Remote 机器')
+      const machine = {
+        machineId: record.id,
+        host: record.host,
+        port: record.port || 22,
+        username: record.username,
+        alias: record.alias || '',
+      }
+      const p = poolForMachine(machine)
+      try { await p.detect() } catch { /* fall through to POSIX */ }
+      const prefix = String(envInit || '').trim()
+      const body = cwd
+        ? (prefix ? `${prefix}\ncd ${shq(cwd)} && ${command}` : `cd ${shq(cwd)} && ${command}`)
+        : (prefix ? `${prefix}\n${command}` : command)
+      const full = p.platform === 'windows'
+        ? body
+        : (loginShell ? `bash -lc ${shq(body)}` : body)
+      return p.exec(full, { timeoutMs, pty: false, signal })
+    },
+  }
+  const bridgeHost = ctx.root || ctx
+  bridgeHost[TRAINING_BRIDGE] = trainingBridge
+  ctx.effect(() => () => {
+    trainingBindings.clear()
+    if (bridgeHost[TRAINING_BRIDGE] === trainingBridge) delete bridgeHost[TRAINING_BRIDGE]
+  }, 'dsh-remote.training-bridge')
+
   const bindingFor = (exec) => {
+    const trained = trainingBindingFor(exec?.agent)
+    if (trained) return trained
     const cwd = exec?.agent?.session?.header?.cwd
     if (cwd) {
       const { remotePath, machine, mirrorDir, mapping, broken } = sessionWorkspace(cwd, exec.agent.session.header)
@@ -1334,6 +1430,8 @@ export async function apply(ctx, config) {
    * @returns {string} the mode name.
    */
   const sandboxModeFor = (exec) => {
+    const trained = trainingBindingFor(exec?.agent)
+    if (trained?.trainingSandbox) return trained.trainingSandbox
     if (!remoteSandboxEnabled()) return 'danger-full-access'
     let svc
     try {
@@ -1364,10 +1462,11 @@ export async function apply(ctx, config) {
    * @param {string} [opts.tool] - tool name for the message.
    */
   const requireRemoteSandbox = (exec, operation, opts = {}) => {
-    if (!remoteSandboxEnabled()) return
+    const trained = trainingBindingFor(exec?.agent)
+    if (!trained && !remoteSandboxEnabled()) return
     const mode = sandboxModeFor(exec)
     if (mode === 'danger-full-access') return
-    const b = (() => { try { return bindingFor(exec) } catch { return null } })()
+    const b = trained || (() => { try { return bindingFor(exec) } catch { return null } })()
     const workspaceRoot = (b && b.ws) || ''
     const verdict = checkRemoteSandbox({ mode, operation, path: opts.path, workspaceRoot })
     if (verdict.allowed) return
@@ -2282,6 +2381,11 @@ export async function apply(ctx, config) {
             full = `cd ${shq(toShellPath(cwd))} && ${cmd}`
           } else if (b.pool.platform === 'windows') {
             throw new Error('Running commands in this Windows SSH workspace requires Git Bash. Set the remote shell in dsh-remote.')
+          } else if (b.training) {
+            const inner = b.envInit
+              ? `${b.envInit}\ncd ${shq(cwd)} && ${cmd}`
+              : `cd ${shq(cwd)} && ${cmd}`
+            full = `bash -lc ${shq(inner)}`
           } else {
             full = `cd ${shq(cwd)} && ${cmd}`
           }
@@ -2292,9 +2396,9 @@ export async function apply(ctx, config) {
         const timeoutMs = resolveExecTimeout(args.timeoutMs, config.commandTimeoutMs)
         const registry = jobRegistry()
         const owner = exec && exec.agent ? exec.agent.id : undefined
-        const promote = registry !== null && args.promoteOnTimeout !== false
+        const promote = !b.training && registry !== null && args.promoteOnTimeout !== false
         try {
-          if (args.run_in_background) {
+          if (args.run_in_background && !b.training) {
             if (!registry) {
               throw new Error('rw_exec: run_in_background needs the DSH jobs service, which this composition does not provide')
             }
@@ -2538,6 +2642,7 @@ export async function apply(ctx, config) {
   }
   installWorkspaceToolRouting(ctx, {
     workspaceFor: agent => {
+      if (trainingBindingFor(agent)) return 'remote'
       const cwd = agent?.session?.header?.cwd
       if (!cwd) return undefined
       const workspace = sessionWorkspace(cwd, agent.session.header)
@@ -2555,6 +2660,8 @@ export async function apply(ctx, config) {
   // workspace). A plain local session gets no remote section — saved machines
   // never leak their workspace into an unrelated local session's prompt.
   const promptWorkspace = ({ agent } = {}) => {
+    const trained = trainingBindingFor(agent)
+    if (trained) return { remotePath: trained.ws, machine: trained.machine, mirrorDir: null, mapping: null }
     const cwd = agent?.session?.header?.cwd
     if (!cwd) return undefined
     const workspace = sessionWorkspace(cwd, agent.session.header)

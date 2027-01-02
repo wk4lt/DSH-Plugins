@@ -20,41 +20,93 @@ window.__ModuleLoader__.load({
           onClick: click,
           disabled,
           style: {
-            color: 'var(--dsw-alias-label-primary, inherit)',
-            background: accent ? 'var(--dsw-alias-interactive-bg-hover, #8882)' : 'transparent',
-            border: '1px solid #8886',
-            borderRadius: 7,
+            color: accent ? '#fff' : 'var(--dsw-alias-label-primary, inherit)',
+            background: accent
+              ? 'var(--dsw-alias-accent-primary, #2563eb)'
+              : 'var(--dsw-alias-interactive-bg-secondary, rgba(128,128,128,0.1))',
+            border: accent ? '1px solid transparent' : '1px solid rgba(128,128,128,0.28)',
+            borderRadius: 8,
             maxWidth: '100%',
             overflow: 'hidden',
             textOverflow: 'ellipsis',
-            padding: '6px 12px',
+            padding: '7px 14px',
             font: 'inherit',
-            fontWeight: accent ? 600 : 400,
-            cursor: 'pointer',
-            opacity: disabled && !accent ? 0.55 : 1,
+            fontSize: 13,
+            fontWeight: accent ? 600 : 500,
+            cursor: disabled ? 'not-allowed' : 'pointer',
+            opacity: disabled ? 0.45 : 1,
+            transition: 'opacity .15s ease',
           },
         },
         text,
       )
-    const row = { display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }
+    const row = { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }
     const grid = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 12, minWidth: 0 }
-    const field = {
-      padding: 9,
-      color: 'inherit',
-      background: 'transparent',
-      border: '1px solid #8886',
-      borderRadius: 7,
-      width: '100%',
+    const card = {
+      ...grid,
+      padding: 16,
+      borderRadius: 12,
+      border: '1px solid rgba(128,128,128,0.22)',
+      background: 'var(--dsw-alias-bg-secondary, rgba(128,128,128,0.05))',
     }
-    function McpCredential() {
+    const fieldWrap = { display: 'flex', flexDirection: 'column', gap: 5, fontSize: 13 }
+    const labelText = { fontWeight: 500, opacity: 0.9 }
+    const muted = { fontSize: 12, opacity: 0.72, lineHeight: 1.5 }
+    const field = {
+      padding: '8px 11px',
+      color: 'inherit',
+      background: 'var(--dsw-alias-bg-primary, rgba(128,128,128,0.06))',
+      border: '1px solid rgba(128,128,128,0.32)',
+      borderRadius: 8,
+      width: '100%',
+      boxSizing: 'border-box',
+      font: 'inherit',
+      fontSize: 13,
+    }
+    const pill = (text, tone = 'neutral') => {
+      const palette = {
+        ok: { bg: 'rgba(16,185,129,0.16)', fg: '#10b981' },
+        info: { bg: 'rgba(59,130,246,0.16)', fg: '#3b82f6' },
+        err: { bg: 'rgba(239,68,68,0.16)', fg: '#ef4444' },
+        neutral: { bg: 'rgba(128,128,128,0.16)', fg: 'inherit' },
+      }[tone]
+      return h(
+        'span',
+        {
+          role: 'status',
+          style: {
+            display: 'inline-flex',
+            alignItems: 'center',
+            padding: '2px 9px',
+            borderRadius: 999,
+            fontSize: 12,
+            fontWeight: 600,
+            background: palette.bg,
+            color: palette.fg,
+          },
+        },
+        text,
+      )
+    }
+    function McpCredential({ initialUrls = [] }) {
       const [url, setUrl] = useState(''),
         [token, setToken] = useState(''),
+        [urls, setUrls] = useState(initialUrls),
         [msg, say] = useState(''),
         [busy, lock] = useState(false)
-      async function update(clear) {
+      useEffect(() => {
+        setUrls(initialUrls)
+      }, [JSON.stringify(initialUrls)])
+      async function update(clear, targetUrl = url) {
         lock(true)
         try {
-          await request({ action: 'mcpCredential', url: url.trim(), token: clear ? '' : token.trim(), clear })
+          const res = await request({
+            action: 'mcpCredential',
+            url: targetUrl.trim(),
+            token: clear ? '' : token.trim(),
+            clear,
+          })
+          if (Array.isArray(res.urls)) setUrls(res.urls)
           setToken('')
           say((clear ? '已清除' : '已保存') + '。已连接的会话需在 Studio 中点「重新连接」。')
         } catch (e) {
@@ -65,20 +117,48 @@ window.__ModuleLoader__.load({
       }
       return h(
         'details',
-        null,
-        h('summary', { style: { cursor: 'pointer' } }, '本机 MCP 凭据（可选）'),
+        { style: card },
+        h(
+          'summary',
+          { style: { cursor: 'pointer', fontWeight: 600, fontSize: 14, listStylePosition: 'inside' } },
+          '本机 MCP 凭据（可选' + (urls.length ? ' · 已存 ' + urls.length + ' 条' : '') + '）',
+        ),
         h(
           'div',
           { style: { ...grid, marginTop: 12 } },
           h(
             'small',
-            null,
-            '令牌以明文保存在 DSH 主机，仅用于完全匹配的服务地址。不同项目共用同一地址时也会共用令牌。',
+            { style: muted },
+            '仅用于需要 Bearer 令牌认证的远程 HTTP MCP 服务（与训练中心无关）。令牌仅保存在本机，按完整地址匹配。',
           ),
+          urls.length > 0 &&
+            h(
+              'div',
+              { style: { ...grid, gap: 6 } },
+              h('span', { style: { fontSize: 12, fontWeight: 600, opacity: 0.8 } }, '已保存凭据的 MCP 地址'),
+              ...urls.map((u) =>
+                h(
+                  'div',
+                  {
+                    key: u,
+                    style: {
+                      ...row,
+                      justifyContent: 'space-between',
+                      padding: '6px 10px',
+                      borderRadius: 8,
+                      border: '1px solid rgba(128,128,128,0.2)',
+                      fontSize: 12,
+                    },
+                  },
+                  h('code', { style: { overflow: 'hidden', textOverflow: 'ellipsis' } }, u),
+                  button('删除', () => update(true, u), busy),
+                ),
+              ),
+            ),
           h(
             'label',
-            null,
-            'MCP 服务地址',
+            { style: fieldWrap },
+            h('span', { style: labelText }, 'MCP 服务地址'),
             h('input', {
               style: field,
               value: url,
@@ -92,24 +172,25 @@ window.__ModuleLoader__.load({
           ),
           h(
             'label',
-            null,
-            'Bearer 令牌',
+            { style: fieldWrap },
+            h('span', { style: labelText }, 'Bearer 令牌'),
             h('input', {
               style: field,
               value: token,
               type: 'password',
               autoComplete: 'new-password',
               disabled: busy,
+              placeholder: '输入该 MCP 服务的认证 Token',
               onChange: (e) => setToken(e.target.value),
             }),
           ),
           h(
             'div',
             { style: row },
-            button('保存凭据', () => update(false), busy || !url.trim() || !token.trim()),
+            button('保存凭据', () => update(false), busy || !url.trim() || !token.trim(), true),
             button('清除该地址凭据', () => update(true), busy || !url.trim()),
           ),
-          h('div', { role: 'status' }, msg),
+          msg && h('div', { role: 'status', style: muted }, msg),
         ),
       )
     }
@@ -117,6 +198,9 @@ window.__ModuleLoader__.load({
       const [state, setState] = useState(null),
         [code, setCode] = useState(''),
         [id, choose] = useState(''),
+        [envInit, setEnvInit] = useState(''),
+        [tempBase, setTempBase] = useState('/tmp'),
+        [inited, setInited] = useState(false),
         [ok, confirm] = useState(false),
         [error, warn] = useState(''),
         [busy, lock] = useState(false)
@@ -125,7 +209,17 @@ window.__ModuleLoader__.load({
         const load = () =>
           request({ action: 'trainingStatus' })
             .then((v) => {
-              if (open) setState(v)
+              if (!open) return
+              setState(v)
+              warn('')
+              setInited((prev) => {
+                if (!prev) {
+                  if (v.machine) choose(v.machine)
+                  if (v.envInit) setEnvInit(v.envInit)
+                  if (v.tempBase) setTempBase(v.tempBase)
+                }
+                return true
+              })
             })
             .catch((e) => {
               if (open) warn(e.message)
@@ -137,16 +231,26 @@ window.__ModuleLoader__.load({
           clearInterval(timer)
         }
       }, [])
-      const selected = state?.machine || id
+      const selected = id || state?.machine || ''
       async function act(action) {
-        lock(true)
         warn('')
+        if (action === 'trainingPair' || action === 'trainingStart') {
+          if (!state?.url) return warn('请先在上方卡片勾选「启用项目资产」并保存服务地址')
+          if (!state?.hasRemoteBridge) return warn('未检测到新版 DSH Remote 插件，请安装新版 wk4lt-dsh-remote 并重启 DSH')
+          if (!state?.model) return warn('未检测到 DSH 默认模型，请先在 DSH 设置或聊天框中选择默认模型')
+          if (!selected) return warn('请先在下方下拉框选择一台 Remote 开发机')
+          if (action === 'trainingPair' && !code.trim()) return warn('请先从网页训练中心 → 执行节点 复制并粘贴一次性配对码')
+          if (!ok) return warn('请先勾选下方的同意确认复选框')
+        }
+        lock(true)
         try {
           const v = await request({
             action,
             url: state.url,
             confirm: ok,
             machine: selected,
+            envInit: envInit.trim(),
+            tempBase: tempBase.trim() || '/tmp',
             code: code.trim(),
           })
           setState(v)
@@ -158,82 +262,172 @@ window.__ModuleLoader__.load({
           lock(false)
         }
       }
-      const label = state?.message
-        ? '连接异常'
+      const [statusLabel, statusTone] = state?.message
+        ? ['连接异常', 'err']
         : state?.active
-          ? '执行中'
+          ? ['执行中', 'info']
           : state?.job
-            ? '验收或优化中'
+            ? ['优化调度中', 'info']
             : state?.running
-              ? '等待任务'
+              ? ['在线 · 等待任务', 'ok']
               : state?.paired
-                ? '已暂停'
-                : '未配对'
+                ? ['已暂停', 'neutral']
+                : ['未配对', 'neutral']
       return h(
         'section',
-        { style: { ...grid, borderTop: '1px solid #8884', paddingTop: 16 } },
+        { style: card },
         h(
           'div',
           { style: { ...row, justifyContent: 'space-between' } },
-          h('strong', null, '训练节点'),
-          h('span', { role: 'status' }, label),
+          h('strong', { style: { fontSize: 15 } }, '训练节点'),
+          pill(statusLabel, statusTone),
         ),
         state?.url
-          ? h('small', null, state.url + ' · ' + (state.paired || '在后台的训练中心生成一次性配对码'))
-          : h('small', null, '请先启用并保存 Studio 连接。'),
+          ? h(
+              'div',
+              {
+                style: {
+                  ...grid,
+                  gap: 4,
+                  padding: '9px 12px',
+                  borderRadius: 8,
+                  background: 'rgba(128,128,128,0.08)',
+                  fontSize: 12,
+                },
+              },
+              h('div', null, '服务地址：', h('code', null, state.url), state.paired ? ' · 节点：' + state.paired : ''),
+              h(
+                'div',
+                null,
+                '本机模型：',
+                state.model
+                  ? h('strong', null, state.model)
+                  : h('span', { style: { color: '#ef4444' } }, '未检测到默认模型'),
+              ),
+            )
+          : h('small', { style: muted }, '请先在上方「服务连接」卡片勾选启用并保存服务地址。'),
         state?.url &&
           h(
-            'select',
-            {
-              style: field,
-              value: selected,
-              disabled: busy || !!state.paired,
-              onChange: (e) => {
-                choose(e.target.value)
-                confirm(false)
+            'label',
+            { style: fieldWrap },
+            h('span', { style: labelText }, 'Remote Linux 开发机'),
+            h(
+              'select',
+              {
+                style: field,
+                value: selected,
+                disabled: busy || !!state.running,
+                onChange: (e) => {
+                  choose(e.target.value)
+                  confirm(false)
+                },
               },
-            },
-            h('option', { value: '' }, '选择 Remote 隔离机'),
-            ...state.machines.map((m) => h('option', { key: m.id, value: m.id }, m.label)),
+              h('option', { value: '' }, '选择已配置的 Remote 开发机'),
+              ...state.machines.map((m) => h('option', { key: m.id, value: m.id }, m.label)),
+            ),
           ),
         state?.url &&
           !state.machines.length &&
-          h('small', null, '请在 Remote 中用 SSH 私钥连接专用测试机并核对主机指纹。'),
+          h('small', { style: { ...muted, color: '#f59e0b' } }, '未发现 Remote 机器，请先在 DSH Remote 插件中配置 Linux 开发机。'),
         state?.url &&
           !state.paired &&
-          h('input', {
-            type: 'password',
-            autoComplete: 'off',
-            placeholder: '10 分钟内有效的配对码',
-            value: code,
-            style: field,
-            onChange: (e) => setCode(e.target.value),
-          }),
+          h(
+            'label',
+            { style: fieldWrap },
+            h('span', { style: labelText }, '一次性配对码'),
+            h('input', {
+              type: 'password',
+              autoComplete: 'off',
+              placeholder: '从网页「训练中心 → 执行节点」复制 10 分钟内有效的配对码',
+              value: code,
+              style: field,
+              onChange: (e) => setCode(e.target.value),
+            }),
+          ),
+        state?.url &&
+          !state.running &&
+          h(
+            'details',
+            { style: { borderRadius: 8, border: '1px dashed rgba(128,128,128,0.28)', padding: '8px 11px' } },
+            h('summary', { style: { cursor: 'pointer', fontSize: 12, fontWeight: 500, opacity: 0.85 } }, '环境与临时目录高级选项（可选）'),
+            h(
+              'div',
+              { style: { ...grid, marginTop: 10 } },
+              h(
+                'label',
+                { style: fieldWrap },
+                h('span', { style: labelText }, '环境初始化命令（默认已通过 login shell 加载用户环境）'),
+                h('input', {
+                  style: field,
+                  value: envInit,
+                  disabled: busy,
+                  placeholder: '例如 source ~/SW/env.sh',
+                  onChange: (e) => setEnvInit(e.target.value),
+                }),
+              ),
+              h(
+                'label',
+                { style: fieldWrap },
+                h('span', { style: labelText }, '远端临时工作目录根路径（跑完自动清理）'),
+                h('input', {
+                  style: field,
+                  value: tempBase,
+                  disabled: busy,
+                  placeholder: '/tmp 或 ~/dsh-train-tmp',
+                  onChange: (e) => setTempBase(e.target.value),
+                }),
+              ),
+            ),
+          ),
         state?.url &&
           !state.running &&
           h(
             'label',
-            null,
-            h('input', { type: 'checkbox', checked: ok, onChange: (e) => confirm(e.target.checked) }),
-            ' 我确认这是可丢弃的隔离环境，允许该后台分派任务并由 DSH 在远端执行命令。命令与输出会传回后台。',
+            { style: { display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12, lineHeight: 1.5, cursor: 'pointer' } },
+            h('input', {
+              type: 'checkbox',
+              checked: ok,
+              style: { marginTop: 3 },
+              onChange: (e) => confirm(e.target.checked),
+            }),
+            h(
+              'span',
+              null,
+              '我同意使用当前 DSH 模型执行训练、Rubric 打分与反思改写；允许只读查阅 /home/<user> 并在临时目录写入及执行编译命令（跑完自动清理）。',
+            ),
           ),
-        state?.job && h('small', null, '任务 ' + state.job + ' · 详细过程见后台训练中心'),
+        state?.job && h('small', { style: muted }, '正在处理任务 ' + state.job + ' · 实况日志见后台训练中心'),
         h(
           'div',
           { style: row },
           state?.running
-            ? button('停止接单并中止当前训练', () => act('trainingStop'), busy)
+            ? button('停止训练', () => act('trainingStop'), busy)
             : state?.url &&
                 button(
                   state.paired ? '启动节点' : '配对并启动',
                   () => act(state.paired ? 'trainingStart' : 'trainingPair'),
-                  busy || !ok || !selected || (!state.paired && !code.trim()),
+                  busy,
                   true,
                 ),
           state?.paired && !state.running && button('清除本机配对', () => act('trainingForget'), busy),
         ),
-        h('small', null, '重启 DSH 后需手动启动。更换电脑前，请同时在后台解除配对。'),
-        (error || state?.message) && h('div', { role: 'alert' }, error || state.message),
+        h('small', { style: muted }, '直接复用本机 DSH 模型，服务器无需配置 API Key。重启 DSH 后需手动点「启动节点」。'),
+        (error || state?.message) &&
+          h(
+            'div',
+            {
+              role: 'alert',
+              style: {
+                padding: '8px 10px',
+                borderRadius: 8,
+                background: 'rgba(239,68,68,0.12)',
+                color: '#ef4444',
+                fontSize: 12,
+                fontWeight: 500,
+              },
+            },
+            error || state.message,
+          ),
       )
     }
     function ProjectSettings() {
@@ -259,67 +453,76 @@ window.__ModuleLoader__.load({
           lock(false)
         }
       }
-      if (!c) return h('p', null, msg || '正在读取设置…')
+      if (!c) return h('p', { style: muted }, msg || '正在读取设置…')
       return h(
         'section',
-        { style: { ...grid, maxWidth: 580 } },
-        h('h3', null, 'DSH Studio'),
-        h(
-          'label',
-          null,
-          h('input', {
-            type: 'checkbox',
-            checked: c.enabled,
-            onChange: (e) => set({ ...c, enabled: e.target.checked }),
-          }),
-          ' 启用项目资产',
-        ),
-        h(
-          'label',
-          null,
-          '服务地址',
-          h('input', {
-            style: field,
-            value: c.url,
-            onChange: (e) => set({ ...c, url: e.target.value }),
-            placeholder: 'http://服务器地址:3900',
-          }),
-        ),
-        h(
-          'label',
-          null,
-          '读取密钥',
-          h('input', {
-            style: field,
-            type: 'password',
-            disabled: !!c.clear,
-            value: c.token || '',
-            autoComplete: 'new-password',
-            placeholder: c.saved ? '留空沿用同一地址的密钥' : '服务未配置密钥时留空',
-            onChange: (e) => set({ ...c, token: e.target.value }),
-          }),
-        ),
-        c.saved &&
-          h(
-            'label',
-            null,
-            h('input', {
-              type: 'checkbox',
-              checked: !!c.clear,
-              onChange: (e) => set({ ...c, clear: e.target.checked }),
-            }),
-            ' 清除已保存密钥',
-          ),
+        { style: { ...grid, maxWidth: 620, gap: 16 } },
         h(
           'div',
-          { style: row },
-          button('测试连接', () => act('test'), busy),
-          button('保存设置', () => act('save'), busy, true),
+          { style: card },
+          h(
+            'div',
+            { style: { ...row, justifyContent: 'space-between' } },
+            h('strong', { style: { fontSize: 15 } }, 'DSH Studio 服务连接'),
+            pill(c.enabled ? '已启用' : '未启用', c.enabled ? 'ok' : 'neutral'),
+          ),
+          h(
+            'label',
+            { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, cursor: 'pointer' } },
+            h('input', {
+              type: 'checkbox',
+              checked: c.enabled,
+              onChange: (e) => set({ ...c, enabled: e.target.checked }),
+            }),
+            h('span', null, '启用项目资产与训练中心连接'),
+          ),
+          h(
+            'label',
+            { style: fieldWrap },
+            h('span', { style: labelText }, '服务地址'),
+            h('input', {
+              style: field,
+              value: c.url,
+              onChange: (e) => set({ ...c, url: e.target.value }),
+              placeholder: 'http://服务器地址:3900',
+            }),
+          ),
+          h(
+            'label',
+            { style: fieldWrap },
+            h('span', { style: labelText }, '读取密钥（可选）'),
+            h('input', {
+              style: field,
+              type: 'password',
+              disabled: !!c.clear,
+              value: c.token || '',
+              autoComplete: 'new-password',
+              placeholder: c.saved ? '留空沿用同一地址的密钥' : '服务未配置 READ_TOKEN 时留空',
+              onChange: (e) => set({ ...c, token: e.target.value }),
+            }),
+          ),
+          c.saved &&
+            h(
+              'label',
+              { style: { display: 'flex', gap: 8, alignItems: 'center', fontSize: 12, cursor: 'pointer' } },
+              h('input', {
+                type: 'checkbox',
+                checked: !!c.clear,
+                onChange: (e) => set({ ...c, clear: e.target.checked }),
+              }),
+              '清除已保存密钥',
+            ),
+          h(
+            'div',
+            { style: row },
+            button('测试连接', () => act('test'), busy),
+            button('保存设置', () => act('save'), busy, true),
+          ),
+          msg && h('div', { role: 'status', style: muted }, msg),
+          h('small', { style: muted }, '在对话中选择项目，按需读取所选资产。现有对话保留已选版本。'),
         ),
-        h('div', { role: 'status' }, msg),
-        h('small', null, '在对话中选择项目，按需读取所选资产。现有对话保留已选版本。'),
         h(TrainingNode),
-        h(McpCredential),
+        h(McpCredential, { initialUrls: c.mcpUrls || [] }),
       )
     }
     const raw = (text) =>

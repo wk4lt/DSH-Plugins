@@ -80,8 +80,9 @@ const Training = (() => {
       return val
     }
     $('training').innerHTML =
-      `<div class="tr-top"><div><h2>训练中心</h2><small id="tr-online"></small></div><div class="tr-actions">${button('执行节点', 'nodes', 'secondary', 'node')}${button('新建训练', 'create', 'primary', 'plus')}</div></div>
+      `<div class="tr-top"><div><h2>训练中心</h2><small id="tr-online"></small></div><div class="tr-actions">${button('题库管理', 'suites', 'secondary', 'file')}${button('执行节点', 'nodes', 'secondary', 'node')}${button('新建训练', 'create', 'primary', 'plus')}</div></div>
     <div class="tr-wrap"><aside class="tr-sheet"><div class="tr-aside">训练任务 <span id="tr-count"></span><input id="tr-search" type="search" placeholder="搜索任务" aria-label="搜索任务名称或专家"></div><div id="tr-list"></div></aside><section class="tr-sheet" id="tr-main" aria-label="任务详情"></section></div>`
+    on($('training'), 'suites', () => suitesModal())
     on($('training'), 'nodes', () => nodes())
     on($('training'), 'create', () => create())
     $('tr-search').oninput = () => {
@@ -129,11 +130,14 @@ const Training = (() => {
     }
   }
   function empty() {
+    const hasSuites = (list.suites || []).length > 0
+    const hasOnline = list.nodes.some((n) => n.online)
     $('tr-main').innerHTML = `<div class="tr-empty"><div>${ic('train')}</div><h2>开始第一次训练</h2>
-    <p>用历史研发任务验证 Agent 或 Skill，审核通过后再发布到项目。</p>
-    <ol><li>配对运行 DSH 的电脑，选择专用 Remote 隔离机。</li><li>选择训练目标、任务数据集和运行预算。</li><li>查看命令和验收结果，对比修改前后的正文。</li></ol>
-    ${!by('Agent').length ? '<a class="btn btn-secondary" href="#agent">先添加 Agent</a>' : list.nodes.some((n) => n.online) ? button('配置训练任务', 'go', 'primary') : button('配对执行端', 'go', 'primary')}</div>`
-    on($('tr-main'), 'go', () => (list.nodes.some((n) => n.online) ? create() : nodes()))
+    <p>把训练下放到用户自己的 DSH，使用用户已配好的模型读取工作区、在临时目录编码与编译、按 Rubric 与编译检查混合打分并总结修复。</p>
+    <ol><li>在「题库管理」新建或导入包含 train / val / test 的题库。</li><li>在「执行节点」生成配对码，在用户 DSH 插件里选定 Remote 开发机并启动节点。</li><li>点击「新建训练」，查看实时日志与留出对比，审核通过后发布。</li></ol>
+    ${!by('Agent').length ? '<a class="btn btn-secondary" href="#agent">先添加 Agent</a>' : !hasSuites ? button('管理训练题库', 'go-suites', 'primary') : hasOnline ? button('配置训练任务', 'go', 'primary') : button('配对执行端', 'go', 'primary')}</div>`
+    on($('tr-main'), 'go-suites', () => suitesModal())
+    on($('tr-main'), 'go', () => (hasOnline ? create() : nodes()))
   }
   async function poll(epoch) {
     const count = ++idx
@@ -175,14 +179,192 @@ const Training = (() => {
       if (epoch === gen && count === idx) tick = setTimeout(() => poll(epoch), delay)
     }
   }
+  function downloadJson(filename, data) {
+    const blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' })
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = filename
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+  }
+  function suitesModal() {
+    if (!list) return
+    const items = list.suites || []
+    show(
+      head('训练题库管理') +
+        `<section class="tr-dialog tr-suites">
+    <p>每个题库需包含 <code>train</code>、<code>val</code>、<code>test</code> 三组题目，每题可配置 <b>Rubric 大模型评分标准</b> 和/或 <b>编译/脚本验收命令</b>。支持导出 JSON 存入 GitHub。</p>
+    <div class="tr-actions">
+      ${button('新建题库', 'new-suite', 'primary', 'plus')}
+      ${button('一键导入示例题库', 'sample-suite', 'secondary', 'box')}
+      ${button('导入 JSON', 'import-suite', 'secondary', 'down')}
+      <input id="tr-suite-file" type="file" accept=".json,application/json" hidden>
+    </div>
+    <div class="tr-suite-list">
+      ${
+        items
+          .map(
+            (s) =>
+              `<div class="tr-node"><span><strong>${esc(s.name)}</strong><small>训练 ${s.train} · 验证 ${s.val} · 留出 ${s.test}${s.description ? ' · ' + esc(s.description) : ''}</small></span><div class="tr-actions">${button('编辑', 'edit-' + s.id, 'secondary')}${button('导出', 'exp-' + s.id, 'ghost')}${button('删除', 'del-' + s.id, 'ghost')}</div></div>`,
+          )
+          .join('') || '<p class="tr-muted">当前项目还没有训练题库，点击上方「新建题库」或「一键导入示例题库」。</p>'
+      }
+    </div></section>`,
+    )
+    on($('modal'), 'new-suite', () => editSuite())
+    on($('modal'), 'sample-suite', async () => {
+      try {
+        await request('/suiteSample', {})
+        list = await request()
+        toast('已导入示例题库', 'success')
+        suitesModal()
+      } catch (e) {
+        toast(e.message, 'error')
+      }
+    })
+    on($('modal'), 'import-suite', () => $('tr-suite-file').click())
+    $('tr-suite-file').onchange = async (e) => {
+      const f = e.target.files?.[0]
+      if (!f) return
+      try {
+        const parsed = JSON.parse(await f.text())
+        const payload = Array.isArray(parsed) ? { name: f.name.replace(/\.json$/i, ''), cases: parsed } : parsed
+        await request('/suiteSave', { ...payload, id: undefined })
+        list = await request()
+        toast('题库已导入', 'success')
+        suitesModal()
+      } catch (err) {
+        toast('导入失败：' + err.message, 'error')
+      }
+    }
+    for (const s of items) {
+      on($('modal'), 'edit-' + s.id, () => editSuite(s))
+      on($('modal'), 'exp-' + s.id, () =>
+        downloadJson((s.name || 'suite').replace(/[^\w\u4e00-\u9fa5.-]+/g, '_') + '.json', {
+          name: s.name,
+          description: s.description,
+          cases: s.cases,
+        }),
+      )
+      on($('modal'), 'del-' + s.id, async () => {
+        if (!confirm('确认删除题库「' + s.name + '」？')) return
+        try {
+          await request('/suiteDelete', { id: s.id })
+          list = await request()
+          toast('题库已删除', 'success')
+          suitesModal()
+        } catch (err) {
+          toast(err.message, 'error')
+        }
+      })
+    }
+  }
+  function editSuite(existing) {
+    let cases = existing
+      ? structuredClone(existing.cases)
+      : [
+          { id: 'case-train-1', split: 'train', group: 'g1', task: '', rubric: '', reference: '', verify_cmd: '', verify_gate: false },
+          { id: 'case-val-1', split: 'val', group: 'g2', task: '', rubric: '', reference: '', verify_cmd: '', verify_gate: false },
+          { id: 'case-test-1', split: 'test', group: 'g3', task: '', rubric: '', reference: '', verify_cmd: '', verify_gate: false },
+        ]
+    let nameVal = existing?.name || '',
+      descVal = existing?.description || ''
+    function syncFromDom() {
+      const form = $('tr-suite-form')
+      if (!form) return
+      nameVal = form.elements.name.value
+      descVal = form.elements.description.value
+      cases = [...form.querySelectorAll('.tr-case-card')].map((card) => ({
+        id: card.querySelector('[data-f="id"]').value.trim(),
+        split: card.querySelector('[data-f="split"]').value,
+        group: card.querySelector('[data-f="group"]').value.trim(),
+        task: card.querySelector('[data-f="task"]').value,
+        rubric: card.querySelector('[data-f="rubric"]').value,
+        verify_cmd: card.querySelector('[data-f="verify_cmd"]').value,
+        verify_gate: card.querySelector('[data-f="verify_gate"]').checked,
+        reference: card.querySelector('[data-f="reference"]').value,
+      }))
+    }
+    function draw() {
+      show(
+        head(existing ? '编辑题库' : '新建题库') +
+          `<form id="tr-suite-form" class="projectForm tr-suite-editor">
+        <div class="tr-fields">
+          <label>题库名称<input name="name" required maxlength="100" value="${esc(nameVal)}" placeholder="例如　SW 核心模块设计与编码"></label>
+          <label>简介（可选）<input name="description" maxlength="500" value="${esc(descVal)}" placeholder="说明适用场景与环境要求"></label>
+        </div>
+        <div class="tr-suite-cases">
+          ${cases
+            .map(
+              (c, idx) => `<div class="tr-case-card" data-idx="${idx}">
+            <div class="tr-case-head">
+              <strong>第 ${idx + 1} 题</strong>
+              <button type="button" class="btn btn-ghost" data-del="${idx}">删除</button>
+            </div>
+            <div class="tr-fields">
+              <label>题目 ID<input data-f="id" required maxlength="120" value="${esc(c.id)}" placeholder="字母数字下划线横线"></label>
+              <label>分组 Split<select data-f="split">
+                <option value="train" ${c.split === 'train' ? 'selected' : ''}>train（训练改写）</option>
+                <option value="val" ${c.split === 'val' ? 'selected' : ''}>val（验证选优）</option>
+                <option value="test" ${c.split === 'test' ? 'selected' : ''}>test（留出把关）</option>
+              </select></label>
+              <label>同源组 Group（可选）<input data-f="group" maxlength="120" value="${esc(c.group || '')}" placeholder="默认同 ID"></label>
+            </div>
+            <label>题目要求 / 历史问答<textarea data-f="task" rows="3" required placeholder="描述让 Agent/Skill 读取哪些代码、在临时目录输出什么文档或代码">${esc(c.task)}</textarea></label>
+            <label>Rubric 评分标准（大模型按此给 0~1 分）<textarea data-f="rubric" rows="2" placeholder="列出得分要点与扣分项；若仅用编译命令评分可留空">${esc(c.rubric || '')}</textarea></label>
+            <div class="tr-fields">
+              <label>编译 / 脚本验收命令（可选，在临时目录加载用户环境执行）<input data-f="verify_cmd" maxlength="4000" value="${esc(c.verify_cmd || '')}" placeholder="例如　test -s design.md && make"></label>
+              <label class="tr-confirm"><input type="checkbox" data-f="verify_gate" ${c.verify_gate ? 'checked' : ''}> 验收命令失败直接 0 分（不勾选则按命令 40% + Rubric 60% 混合计分）</label>
+            </div>
+            <label>参考答案 / 历史优秀输出（可选，仅供 Rubric 评审参考）<textarea data-f="reference" rows="2" placeholder="可粘贴优秀设计要点或关键代码片段">${esc(c.reference || '')}</textarea></label>
+          </div>`,
+            )
+            .join('')}
+        </div>
+        <div class="tr-actions">${button('+ 添加一道题', 'add-case', 'secondary')}</div>
+        <footer>${button('返回题库列表', 'back-suites', 'ghost')}<button type="submit" class="green">保存题库</button></footer>
+      </form>`,
+      )
+      on($('modal'), 'add-case', () => {
+        syncFromDom()
+        cases.push({
+          id: 'case-' + (cases.length + 1),
+          split: 'train',
+          group: 'g' + (cases.length + 1),
+          task: '',
+          rubric: '',
+          reference: '',
+          verify_cmd: '',
+          verify_gate: false,
+        })
+        draw()
+      })
+      on($('modal'), 'back-suites', () => suitesModal())
+      for (const b of $('modal').querySelectorAll('[data-del]')) {
+        b.onclick = () => {
+          syncFromDom()
+          cases.splice(Number(b.dataset.del), 1)
+          draw()
+        }
+      }
+      submit($('tr-suite-form'), async () => {
+        syncFromDom()
+        await request('/suiteSave', { id: existing?.id, name: nameVal, description: descVal, cases })
+        list = await request()
+        toast('题库已保存', 'success')
+        suitesModal()
+      })
+    }
+    draw()
+  }
   function nodes() {
     if (!list) return
     show(
       head('执行节点') +
         `<section class="tr-dialog">
-    <p>节点只领取本项目的任务。在 DSH 设置 → DSH Studio → 训练节点中选择专用 Remote 隔离机。GEPA、模型和验收由后台管理。<br>项目 ID <code>${esc(projectId)}</code></p>
-    ${list.nodes.map((n) => `<div class="tr-node"><span><i class="tr-dot ${n.online ? 'on' : ''}"></i>${esc(n.name)} · ${n.online ? '在线' : '离线'}<small>${n.desktop ? 'Studio 插件' : '独立执行端'} · ${esc(n.model || '')} · ${n.suites?.length || 0} 个数据集</small></span>${button('解除配对', n.id, 'ghost')}</div>`).join('')}
-    <form class="projectForm" id="tr-pair"><label>新节点名称<input name="name" placeholder="例如　研发训练机 01" maxlength="50" required></label><button class="green" type="submit">生成一次性配对码</button></form>
+    <p>节点只领取本项目的任务。在用户 DSH 的 <b>设置 → DSH Studio → 训练节点</b> 中选择已连接的 Remote 开发机并粘贴配对码，即可直接使用用户 DSH 里的模型跑题、Rubric 打分与总结修复，服务器无需配置模型 API Key。<br>项目 ID <code>${esc(projectId)}</code></p>
+    ${list.nodes.map((n) => `<div class="tr-node"><span><i class="tr-dot ${n.online ? 'on' : ''}"></i>${esc(n.name)} · ${n.online ? '在线' : '离线'}<small>${n.userDsh ? '用户 DSH 节点' : n.desktop ? 'Studio 插件' : '独立执行端'}${n.machine ? ' · ' + esc(n.machine) : ''} · ${esc(n.model || '')} · ${(n.userDsh ? list.suites?.length : n.suites?.length) || 0} 个题库</small></span>${button('解除配对', n.id, 'ghost')}</div>`).join('')}
+    <form class="projectForm" id="tr-pair"><label>新节点名称<input name="name" placeholder="例如　张三的 DSH" maxlength="50" required></label><button class="green" type="submit">生成一次性配对码</button></form>
     <div id="tr-code"></div></section>`,
     )
     for (const n of list.nodes)
@@ -199,7 +381,7 @@ const Training = (() => {
     submit($('tr-pair'), async (b) => {
       const v = await request('/pair', b)
       $('tr-code').innerHTML =
-        `<p>把配对码粘贴到 DSH Studio 的训练节点设置，10 分钟内有效。Windows 无需安装 Python。</p><code>${esc(v.key)}</code><small>配对后保持执行端运行，关闭此窗口即可选择节点。</small>`
+        `<p>把配对码粘贴到 DSH Studio 的训练节点设置，10 分钟内有效。用户端无需安装 Python 或额外配置 API Key。</p><code>${esc(v.key)}</code><small>配对后保持执行端运行，关闭此窗口即可选择节点。</small>`
     })
   }
   function create(prior) {
@@ -212,15 +394,15 @@ const Training = (() => {
     show(
       head('新建训练任务') +
         `<form id="tr-create" class="projectForm">
-    <label>任务名称<input name="name" required maxlength="80" value="${esc(prior?.name || '')}" placeholder="例如　接口异常处理与回归验证"></label>
+    <label>任务名称<input name="name" required maxlength="80" value="${esc(prior?.name || '')}" placeholder="例如　SW 模块设计与编码规范训练"></label>
     <div class="tr-fields"><label>训练目标<select name="kind"><option value="Agent">Agent 指令</option><option value="Skill" ${prior?.kind === 'Skill' ? 'selected' : ''}>Skill 正文</option></select></label>
     <label id="tr-skill">目标 Skill<select name="skill">${options(by('Skill'), prior?.skill)}</select></label></div>
     <div class="tr-fields"><label><span id="tr-actor">项目 Agent</span><select name="agent">${options(by('Agent'), prior?.agent)}</select></label>
     <label>执行节点<select name="node">${options(pool, pool.find((n) => n.name === prior?.node)?.id)}</select></label></div>
-    <label>数据集<select name="suite"></select></label><div id="tr-desc" class="tr-hint"></div>
+    <label>训练题库<select name="suite"></select></label><div id="tr-desc" class="tr-hint"></div>
     <div class="tr-fields">${num('rounds', '最大优化轮数', prior?.rounds || 1, 50)}${num('batch', '每批训练题数', prior?.batch || 1, 5000)}${num('steps', '单题最大步数', 1, 10000)}${num('seconds', '单题超时（秒）', 1, 86400)}</div>
-    <small>基于已保存的草稿 #${rev}。<span id="tr-mode"></span>不挂载个人技能或 MCP，完成后等待人工审核。</small>
-    <footer>${btn('取消', 'dismiss()', 'flat')}<button type="submit" class="green">开始训练</button></footer></form>`,
+    <small>基于已保存的草稿 #${rev}。<span id="tr-mode"></span>跑题仅在远端临时目录写入，用户主目录只读不改，完成后等待人工审核。</small>
+    <footer>${btn('取消', 'dismiss()', 'flat')}<button type="submit" class="green" id="tr-create-submit">开始训练</button></footer></form>`,
     )
     const f = $('tr-create'),
       fields = f.elements
@@ -237,12 +419,18 @@ const Training = (() => {
         ? '每题启用选定技能，仅优化 SKILL.md 正文，保留文件头和附件。'
         : '仅优化 Agent 指令。' +
           (!n.desktop ? '训练 Skill 需要 Studio 插件节点。' : !enabled ? '请先添加 Skill。' : '')
+      const availableSuites = n.userDsh ? list.suites || [] : n.suites || []
       if (reset)
         fields.suite.innerHTML = options(
-          n.suites.map((x) => ({ id: x.name, name: x.name })),
+          availableSuites.map((x) => ({ id: x.name, name: x.name })),
           prior?.suite,
         )
-      const s = n.suites.find((x) => x.name === fields.suite.value)
+      const s = availableSuites.find((x) => x.name === fields.suite.value)
+      $('tr-create-submit').disabled = !s
+      if (!s) {
+        $('tr-desc').innerHTML = '当前项目还没有训练题库，请先点右上角「题库管理」新建或导入示例题库。'
+        return
+      }
       $('tr-desc').textContent =
         `训练 ${s.train} 题　验证 ${s.val} 题　留出 ${s.test} 题　·　执行模型 ${n.model}　·　优化模型 ${n.teacher}`
       for (const [k, m] of [

@@ -22,12 +22,22 @@ export const path = '/api/dsh-studio'
 
 const selectionKey = (s) => hash(JSON.stringify([s.version, s.ids, s.excluded]))
 
-export function studio(ctx, cache, getConfig, sources = new Map()) {
+export function studio(ctx, cache, getConfig, sources = new Map(), trainingStore = null) {
   const role = controller(ctx, sources)
   const mcp = connections(ctx)
   const bindings = new WeakMap(),
     changes = new Set(),
     debug = new Map()
+  const trainingCache = trainingStore
+    ? {
+        pin: (...a) => cache.pin(...a),
+        async object(cfg, id, file) {
+          const hit = trainingStore.resources.get(id)?.get(file.path)
+          if (hit) return hit
+          return cache.object(cfg, id, file)
+        },
+      }
+    : cache
   function session(parent, cfg) {
     const scope = scopeOf(cfg),
       { cwd, createdAt } = parent.session.header
@@ -73,8 +83,10 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
     return result
   }
   function active(agent, verify = true) {
-    const cfg = getConfig()
     if (!agent || agent.session.header.parentSession) return
+    const trained = trainingStore?.bindings.get(agent.id)
+    if (trained) return trained
+    const cfg = getConfig()
     if (!cfg) {
       if (verify) role.guard(agent)
       return
@@ -84,7 +96,10 @@ export function studio(ctx, cache, getConfig, sources = new Map()) {
     if (verify) role.guard(agent, d)
     return d
   }
-  const { checks, skills } = registerPrompts(ctx, cache, active, debug, mcp.guard)
+  const { checks, skills } = registerPrompts(ctx, trainingCache, active, debug, (a, d) => {
+    if (trainingStore?.bindings.has(a?.id)) return
+    mcp.guard(a, d)
+  })
   // rc.5 caches the slash menu separately from the host registry. Its only
   // session-level refresh signal is the current preset announcement. Emit
   // after publishing the binding, without selecting a preset or logging a
@@ -366,8 +381,30 @@ export async function apply(ctx) {
   const home = process.env.DSH_HOME || join(homedir(), '.dsh')
   const config = settings(home),
     cache = new Cache()
-  const api = studio(ctx, cache, config.current, sources)
-  const node = training(home, config.current)
+  const trainingStore = { bindings: new Map(), resources: new Map() }
+  const trainingServices = { agentDefaultModel: null, llm: null }
+  ctx.inject(['agentDefaultModel'], (scope) => {
+    trainingServices.agentDefaultModel = scope.agentDefaultModel
+    scope.effect(() => () => {
+      if (trainingServices.agentDefaultModel === scope.agentDefaultModel) trainingServices.agentDefaultModel = null
+    })
+  })
+  ctx.inject(['llm'], (scope) => {
+    trainingServices.llm = scope.llm
+    scope.effect(() => () => {
+      if (trainingServices.llm === scope.llm) trainingServices.llm = null
+    })
+  })
+  const registerTraining = (sessionId, binding, resources) => {
+    trainingStore.bindings.set(sessionId, binding)
+    if (resources?.size) trainingStore.resources.set(sessionId, resources)
+    return () => {
+      trainingStore.bindings.delete(sessionId)
+      trainingStore.resources.delete(sessionId)
+    }
+  }
+  const api = studio(ctx, cache, config.current, sources, trainingStore)
+  const node = training(ctx, home, config.current, registerTraining, trainingServices)
   async function handle(body) {
     if (body.action?.startsWith('training')) return node.handle(body)
     if (body.action === 'mcpCredential') return config.handle(body)
