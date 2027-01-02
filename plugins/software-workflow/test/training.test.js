@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { safeStream, training } from '../training.js'
+import { compatibleRemoteVersion, safeStream, training } from '../training.js'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -77,4 +77,9 @@ test('只展示已校验的机器，不向 UI 泄露路径和配对凭据，重�
   assert.ok(!JSON.stringify(s).includes('secret'))
   await assert.rejects(node.handle({ action: 'trainingStart', url, machine: 'dev' }))
   assert.equal((await node.handle({ action: 'trainingForget' })).paired, undefined)
+})
+test('训练节点兼容 0.1.20 及以上的 0.1.x Remote 版本并拒绝不兼容版本', () => {
+  for (const ok of ['0.1.20', '0.1.21', '0.1.99']) assert.equal(compatibleRemoteVersion(ok), true)
+  for (const bad of ['0.1.19', '0.2.0', '1.0.0', '0.1.20-alpha.1', '', null, undefined])
+    assert.equal(compatibleRemoteVersion(bad), false)
 })

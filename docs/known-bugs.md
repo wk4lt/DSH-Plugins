@@ -1,117 +1,78 @@
-# 待修复问题记录
+# 已知问题与修复记录
 
-记录日期：2026-11-09。
-审查基线：`main`，提交 `5bf63a8`。
-
-用户指示：先记录，暂不修复；优先处理用户后续指定的其他 Bug。本文件中的 P1/P2 为本轮审查优先级，不代表已经安排修复。
-
-## 验证范围
-
-- 现有 3 个测试全部通过。
-- 48 个 JS/CJS 文件语法检查通过，JSON 文件解析通过。
-- `software-workflow` 的 MCP 白名单基础检查通过。
-- 额外复现使用临时副本、本机模拟 SSH 和现有客户端测试框架。
-- 尚未完成真实服务器及完整 DSH 界面验证。
-- 本轮审查没有修改功能代码。
-
-以下位置均相对于仓库根目录；行号基于上述审查提交，后续可能变化。
+初始审查日期：2026-11-09（基线 `5bf63a8`）。
+最新核对与修复日期：2027-01-01（基于 `ce85b9a` 后的修复）。
 
 ## P1
 
 ### BUG-001：同步可能静默覆盖本地修改
 
-- 状态：已复现，待修复。
-- 位置：`plugins/dsh-remote/lib/sync.js:40`、`:144`、`:236`。
-- 原因：使用文件大小和秒级时间戳判断内容相等，没有验证字节内容。
-- 复现：基线时间戳为 100，两端分别修改为大小相同、时间戳均为 200 的不同内容；执行拉取，冲突数为 0，本地内容被远端覆盖。
-- 建议：完善内容校验及同步基线，覆盖拉取、推送和单文件自动推送的冲突判断。
+- 状态：已随架构改版消除。
+- 说明：`plugins/dsh-remote/lib/sync.js` 已重写为显式全量覆盖传输（`transferTree`），移除了基于文件大小与秒级时间戳的自动双向冲突判断。
 
 ### BUG-002：编辑截断的大文件会丢失尾部内容
 
-- 状态：已通过客户端测试框架复现，待修复。
-- 位置：`plugins/dsh-remote/lib/client.js:3058`、`:3063`、`:3099`。
-- 原因：预览只读取前 256 KB，但编辑入口没有检查 `data.truncated`，保存时覆盖整文件。
-- 复现：打开 300,000 字节文本文件，编辑预览并保存；提交的内容仅剩 262,148 字节。
-- 建议：禁止编辑截断预览，或在编辑前完整读取并校验文件。
+- 状态：已修复。
+- 位置：`plugins/dsh-remote/lib/client.js`（`RemoteFileTab`）。
+- 修复：`startEdit()` 与编辑按钮的 `disabled` 条件均增加了 `data.truncated` 检查，截断预览保持只读，避免保存时截断覆盖远端文件。
 
 ### BUG-003：下载文件可以写出本地映射目录
 
-- 状态：已在 Windows 上通过模拟 SSH 复现，待修复。
-- 位置：`plugins/dsh-remote/lib/routes-fs.js:231`。
-- 原因：远端路径片段直接传给本地 `path.join()`，没有校验最终写入位置；POSIX 文件名中的反斜杠会被 Windows 当作路径分隔符。
-- 复现：映射目录为本地 `checkout`，下载 Linux 远端 `/project/..\outside.txt`，接口返回 200，实际写入 `checkout` 的上级目录。
-- 建议：校验路径片段和最终目标位置，同时检查符号链接及其他下载入口。
+- 状态：已修复。
+- 位置：`plugins/dsh-remote/lib/routes-fs.js`、`plugins/dsh-remote/lib/index.js`（`rw_download`）、`plugins/dsh-remote/lib/sync.js`。
+- 修复：`/dsh-remote/fs` 下载与 `rw_download` 默认目标均拒绝 POSIX 路径中的反斜杠，使用 `relPathUnder()` 计算相对路径，并通过 `localDownloadPath()` 与 `downloadFile()` 逐段校验名称、符号链接及目标类型。
 
 ### BUG-004：`rw_push` 缺少沙箱权限检查
 
-- 状态：已通过模拟 SSH 复现，待修复。
-- 位置：`plugins/dsh-remote/lib/index.js:2281`。
-- 复现：沙箱策略服务返回 `read-only`，在映射 checkout 新建文件后执行 `rw_push`；上传成功，远端文件被创建。
-- 建议：在传输前执行统一权限检查，并明确预览与实际写入的处理规则。
+- 状态：已修复。
+- 位置：`plugins/dsh-remote/lib/index.js`（`rw_push` 与 `/dsh-remote/sync-workspace`）。
+- 修复：`rw_push` 工具在非 `dryRun` 写入前调用 `requireRemoteSandbox(exec, 'write', { tool: name, path: b.ws })`，`read-only` 会话下拒绝覆盖远端；`dryRun` 预览保持只读统计。
 
 ### BUG-005：`rw_move` 没有检查目标路径权限
 
-- 状态：已通过模拟 SSH 复现，待修复。
-- 位置：`plugins/dsh-remote/lib/index.js:2650`。
-- 原因：只对源路径调用 `requireRemoteSandbox()`。
-- 复现：`workspace-write` 会话的远端工作区为 `/project`，将 `/project/a.txt` 移至 `/outside/a.txt`，操作成功。
-- 建议：分别验证最终解析后的源路径和目标路径。
+- 状态：已修复。
+- 位置：`plugins/dsh-remote/lib/index.js`（`rw_move` 及其他 `rw_*` 写入工具）。
+- 修复：先通过 `resolveRemoteArg()` 解析源路径与目标路径，再分别对解析后的最终路径调用 `requireRemoteSandbox()`。
 
 ### BUG-006：沙箱策略解析异常后回退为全部权限
 
-- 状态：已通过模拟 SSH 复现，待修复。
-- 位置：`plugins/dsh-remote/lib/index.js:1671`。
-- 原因：策略服务抛异常后落入配置回退；默认 `inherit` 最终变为 `danger-full-access`。
-- 复现：令 `sandboxPolicy.resolve()` 抛异常，调用 `rw_write_file` 仍成功创建远端文件。
-- 建议：区分没有策略服务与已有策略解析失败，解析失败时拒绝写入。
+- 状态：已修复。
+- 位置：`plugins/dsh-remote/lib/index.js`（`sandboxModeFor`）。
+- 修复：区分“未挂载 `sandboxPolicy` 服务”（沿用配置兜底）与“存在策略服务但解析异常或返回非法模式”（fail-closed 返回 `read-only`）。
 
 ### BUG-007：会话端口转发使用另一台活动主机
 
-- 状态：已通过两台模拟 SSH 服务器复现，待修复。
-- 位置：`plugins/dsh-remote/lib/index.js:1040`、`:2900`。
-- 原因：`rw_forward` 使用全局活动连接和 `store.currentId`，没有使用调用会话绑定的主机。
-- 复现：会话映射到 A，切换全局活动主机为 B，再从 A 会话创建转发；B 收到新连接，转发记录的 `machineId` 为 B。
-- 建议：让转发的创建、查询、移除和恢复遵循明确的主机归属。
+- 状态：已修复。
+- 位置：`plugins/dsh-remote/lib/forwards.js`、`plugins/dsh-remote/lib/index.js`（`rw_forward`、`poolForMachine`、`/dsh-remote/forwards`）。
+- 修复：`ForwardManager` 改为按连接池与 `machineId` 跟踪隧道生命周期；`rw_forward` 通过 `requireMachine()` 绑定到当前会话所属主机与连接池，按主机归属隔离创建、查询、启动、移除和断线清理。
 
 ### BUG-008：无法解析的会话 ID 回退到活动主机
 
-- 状态：已通过模拟 SSH 复现，待修复。
-- 位置：`plugins/dsh-remote/lib/index.js:1496`。
-- 原因：请求携带 `sessionId` 但无法找到 cwd 时，继续进入全局活动主机回退分支。
-- 复现：选择活动主机后，用不存在的 `sessionId` 请求 `/dsh-remote/read`，返回 200 和远端文件内容。
-- 影响：写入及其他文件接口也共用此绑定解析函数。
-- 建议：请求指定会话但无法解析时直接拒绝，只有未提供会话上下文的请求才能使用活动主机。
+- 状态：已修复。
+- 位置：`plugins/dsh-remote/lib/index.js`（`resolveRequestBinding`）。
+- 修复：携带 `sessionId` 但无法解析对应 `cwd` 时直接返回 404（`SESSION_NOT_FOUND`），不再回退到全局活动主机。
 
 ## P2
 
 ### BUG-009：Windows 远端工作区子路径被错误拒绝
 
-- 状态：已通过函数级检查复现，待修复。
-- 位置：`plugins/dsh-remote/lib/remote-sandbox.js:65`。
-- 原因：Windows 路径归一化后使用反斜杠，但子路径判断拼接正斜杠。
-- 复现：`workspace-write` 下检查工作区 `D:\project` 内的 `D:\project\src\app.js`，结果为拒绝。
-- 建议：统一路径比较形式，覆盖 Windows 驱动器和 UNC 路径。
+- 状态：已修复。
+- 位置：`plugins/dsh-remote/lib/remote-sandbox.js`（`isInsideRemote`）。
+- 修复：按 Windows 盘符/UNC（反斜杠 + 大小写不敏感）与 POSIX（正斜杠）分别执行边界感知的子路径判定，修复 `D:\project\src\app.js` 等 Windows 远端路径被误拒的问题。
 
 ### BUG-010：映射模式单文件下载到托管镜像而非 checkout
 
-- 状态：已通过模拟 SSH 复现，待修复。
-- 位置：`plugins/dsh-remote/lib/index.js:2826`。
-- 原因：`rw_download` 的默认目标调用 `mirrorDirFor()`，忽略绑定提供的 `b.mirrorDir`。
-- 复现：将已有 checkout 映射到远端，执行未指定 `localPath` 的 `rw_download`；工具报告下载成功，文件出现在托管镜像，checkout 中没有该文件。
-- 建议：默认目标遵循当前绑定，并结合 BUG-003 校验目标路径。
+- 状态：已修复。
+- 位置：`plugins/dsh-remote/lib/index.js`（`rw_download`）。
+- 修复：默认下载目录优先使用 `b.mirrorDir`，并改用 `relPathUnder(ws, p)` 替代前缀字符串截取，避免 `/project` 误匹配 `/project2/...`。
 
 ### BUG-011：`rw_sync` 的深度参数未传入底层
 
-- 状态：已通过模拟 SSH 复现，待修复。
-- 位置：`plugins/dsh-remote/lib/index.js:2238`、`plugins/dsh-remote/lib/sync.js:70`。
-- 原因：调用方传递 `depth`，底层读取 `maxDepth`，实际一直使用默认值 8。
-- 复现：设置 `depth: 16`，第 10 层文件仍未下载；提示却要求继续提高已经设为 16 的深度。
-- 建议：统一参数名，并验证上调、下调深度均生效。
+- 状态：已随架构改版消除。
+- 说明：新版 `rw_sync` 与 `transferTree` 已取消 `depth` / `maxDepth` 深度上限，改为遍历完整目录树。
 
 ### BUG-012：同步读写失败被静默吞掉
 
-- 状态：目录读取失败已通过函数级检查复现；文件读写错误吞掉的分支已静态确认。待修复。
-- 位置：`plugins/dsh-remote/lib/sync.js:83`、`:166`、`:264`。
-- 原因：目录读取失败被转为空列表，文件传输失败未进入结果中的错误统计。
-- 复现：令远端 `readdir()` 抛出权限错误，同步正常返回 0 个文件，结果没有错误信息。
-- 建议：区分空目录与读取失败，汇总传输错误，并在工具结果中报告部分失败或整体失败。
+- 状态：已修复。
+- 位置：`plugins/dsh-remote/lib/sync.js`、`plugins/dsh-remote/lib/index.js`、`plugins/dsh-remote/lib/routes-fs.js`。
+- 修复：`transferTree` 将目录读取与单文件传输失败统一记录到 `stats.errors`，并在工具返回和 HTTP 响应中汇总上报错误计数与明细。

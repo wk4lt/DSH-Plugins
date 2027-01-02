@@ -382,10 +382,16 @@ def train(cfg, ds, seed, model, args, out, gepa, Adapter, page):
                 trajectories=trajectories if capture_traces else None,
             )
 
+    skill_meta = (cfg.get("desktop") or {}).get("skill") if kind == "Skill" else None
+    tool_names = sorted(TOOLS | ({"studio_read_resource"} if skill_meta else set()))
+    frame = {"tools": [{"function": {"name": n}} for n in tool_names]}
+    if skill_meta:
+        frame["skill_name"] = skill_meta.get("name", "")
+        frame["skill_resources"] = [r["path"] for r in skill_meta.get("resources", [])]
     runner = RemoteAdapter(
         kind,
         model,
-        {"tools": [{"function": {"name": n}} for n in sorted(TOOLS)]},
+        frame,
         None,
     )
     r = gepa.optimize(

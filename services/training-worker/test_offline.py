@@ -14,7 +14,17 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from dsh_frame import MARK, render, template
 from intranet import Model
-from run import DEMO_RULE, EX, asset, dataset, grade, load
+from run import (
+    Adapter,
+    DEMO_RULE,
+    EX,
+    asset,
+    clean_proposal,
+    dataset,
+    grade,
+    load,
+    validate_proposal,
+)
 
 fixtures = [Path(x).resolve() for x in sys.argv[1:]] or [EX / "sample-frame.json"]
 seed = (EX / "agent.md").read_text(encoding="utf8").strip()
@@ -233,6 +243,61 @@ runpy.run_path(sys.argv[0],run_name='__main__')"""
             finally:
                 server.shutdown()
                 thread.join()
+
+    def test_proposal_sanitization_retry_and_skill_context(self):
+        self.assertEqual(
+            clean_proposal("```markdown\n# 规则\n```cpp\nint x = 1;\n```\n```"),
+            "# 规则\n```cpp\nint x = 1;\n```",
+        )
+        two_blocks = "```cpp\nint a = 1;\n```\n说明\n```cpp\nint b = 2;\n```"
+        self.assertEqual(clean_proposal(two_blocks), two_blocks)
+        self.assertIsNotNone(validate_proposal("---\nname: bad\n---\nbody", "old", "Skill"))
+        self.assertIsNone(validate_proposal("# 仅正文", "old", "Skill"))
+
+        calls = []
+
+        class StubModel:
+            def __init__(self, replies):
+                self.replies = list(replies)
+
+            def instruction(self, prompt, data):
+                calls.append(data)
+                return self.replies.pop(0)
+
+        frame = {
+            "tools": [
+                {"function": {"name": "rw_exec"}},
+                {"function": {"name": "studio_read_resource"}},
+            ],
+            "skill_name": "cpp-review",
+            "skill_resources": ["docs/checklist.md"],
+        }
+        # First reply has YAML frontmatter (rejected), second reply is fenced markdown (accepted).
+        adapter = Adapter(
+            "Skill",
+            StubModel(["---\nname: cpp-review\n---\n无效", "```markdown\n# 改进正文\n```"]),
+            frame,
+            None,
+        )
+        res = adapter.propose_new_texts(
+            {"Skill": "# 原正文"},
+            {"Skill": [{"task": "t", "score": 0.0, "feedback": "f"}]},
+            ["Skill"],
+        )
+        self.assertEqual(res["Skill"], "# 改进正文")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("studio_read_resource", calls[0]["available_tools"])
+        self.assertEqual(calls[0]["skill_resources"], ["docs/checklist.md"])
+        self.assertIn("format_error", calls[1])
+
+        # Persistent invalid output falls back to keeping the current text instead of crashing.
+        failing = Adapter("Skill", StubModel(["", "", ""]), frame, None)
+        kept = failing.propose_new_texts(
+            {"Skill": "# 原正文"},
+            {"Skill": [{"task": "t", "score": 0.0, "feedback": "f"}]},
+            ["Skill"],
+        )
+        self.assertEqual(kept["Skill"], "# 原正文")
 
 
 if __name__ == "__main__":
