@@ -27,11 +27,13 @@ export class ForwardManager {
     this.net = netModule || net
     this.file = file || null
     this.defs = this._load()
-    this.servers = new Map() // id → { server | remoteListen, sockets:Set, client }
-    this.client = null
-    this.onTcpip = null
-    this.onClose = null
+    this.servers = new Map() // id → { server | remoteListen, sockets:Set, client, pool }
+    this.clients = new Map() // pool → { client, onTcpip, onClose, machineId }
     this.attach = this.attach.bind(this)
+  }
+
+  get client() {
+    return this.clients.get(this.pool)?.client || null
   }
 
   _load() {
@@ -51,30 +53,47 @@ export class ForwardManager {
     } catch {}
   }
 
-  /** Called by the pool after a successful connect: restore autoStart tunnels. */
-  attach(client) {
-    if (this.client === client) return
-    this.client = client
-    this.onTcpip = (info, accept, reject) => this._handleTcpip(info, accept, reject)
-    client.on('tcpip', this.onTcpip)
-    this.onClose = () => this.stopAll()
-    client.on('close', this.onClose)
+  /** Called by a pool after a successful connect: restore autoStart tunnels for that host. */
+  attach(client, { pool = this.pool, machineId = null } = {}) {
+    const existing = this.clients.get(pool)
+    if (existing && existing.client === client) {
+      if (machineId !== null) existing.machineId = machineId
+      return
+    }
+    if (existing) this.detach(pool)
+    const onTcpip = (info, accept, reject) => this._handleTcpip(info, accept, reject, client)
+    const onClose = () => this.detach(pool)
+    client.on('tcpip', onTcpip)
+    client.on('close', onClose)
+    this.clients.set(pool, { client, onTcpip, onClose, machineId })
     for (const d of this.defs) {
-      if (d.autoStart && d.direction === 'local' && !this.servers.has(d.id)) {
-        this.start(d).catch(() => {})
+      if (!d.autoStart || d.direction !== 'local' || this.servers.has(d.id)) continue
+      const matchesMachine = machineId
+        ? (d.machineId === machineId || (!d.machineId && pool === this.pool))
+        : (!d.machineId && pool === this.pool)
+      if (matchesMachine) {
+        this.start(d, { pool, machineId }).catch(() => {})
       }
     }
   }
 
-  detach() {
-    this.stopAll()
-    if (this.client) {
-      if (this.onTcpip) this.client.removeListener('tcpip', this.onTcpip)
-      if (this.onClose) this.client.removeListener('close', this.onClose)
+  detach(pool = this.pool) {
+    const rec = this.clients.get(pool)
+    for (const [id, entry] of [...this.servers.entries()]) {
+      if (entry.pool === pool || (rec && entry.client === rec.client)) {
+        this.stop(id)
+      }
     }
-    this.client = null
-    this.onTcpip = null
-    this.onClose = null
+    if (rec && rec.client) {
+      if (rec.onTcpip) rec.client.removeListener('tcpip', rec.onTcpip)
+      if (rec.onClose) rec.client.removeListener('close', rec.onClose)
+    }
+    this.clients.delete(pool)
+  }
+
+  detachAll() {
+    for (const p of [...this.clients.keys()]) this.detach(p)
+    this.stopAll()
   }
 
   list() {
@@ -117,20 +136,23 @@ export class ForwardManager {
     return false
   }
 
-  async start(def) {
+  async start(def, { pool = this.pool, machineId = null } = {}) {
     const d = this.defs.find((x) => x.id === def.id) || def
     if (this.servers.has(d.id)) return { ok: true, active: true }
-    let client = await this.pool.connect()
-    if (!this.client) this.attach(client)
-    if (this.client !== client) {
-      // The pool reconnected while we were connecting — retry on the live client.
-      client = this.client
+    const targetPool = pool || this.pool
+    const targetMachineId = machineId || d.machineId || null
+    let client = await targetPool.connect()
+    const attached = this.clients.get(targetPool)
+    if (!attached || attached.client !== client) {
+      this.attach(client, { pool: targetPool, machineId: targetMachineId })
     }
+    const live = this.clients.get(targetPool)
+    if (live && live.client) client = live.client
     try {
       if (d.direction === 'reverse') {
-        await this._startReverse(d, client)
+        await this._startReverse(d, client, targetPool)
       } else {
-        await this._startLocal(d, client)
+        await this._startLocal(d, client, targetPool)
       }
       return { ok: true, active: true }
     } catch (err) {
@@ -138,7 +160,7 @@ export class ForwardManager {
     }
   }
 
-  _startLocal(d, client) {
+  _startLocal(d, client, pool) {
     return new Promise((resolve, reject) => {
       const server = this.net.createServer((socket) => {
         // ssh2's forwardOut reports a dead connection by THROWING
@@ -165,13 +187,13 @@ export class ForwardManager {
       })
       server.on('error', (e) => reject(new Error(`本地转发 ${d.listenPort} 启动失败: ${e.message}`)))
       server.listen(d.listenPort, '127.0.0.1', () => {
-        this.servers.set(d.id, { kind: 'local', server, sockets: new Set(), client })
+        this.servers.set(d.id, { kind: 'local', server, sockets: new Set(), client, pool })
         resolve()
       })
     })
   }
 
-  _startReverse(d, client) {
+  _startReverse(d, client, pool) {
     // The system-OpenSSH backend (issue #51) cannot do ssh2's two-phase
     // `forwardIn` + `tcpip`: the `ssh -R` CLI needs the final target as an
     // argument, so it exposes `reverseForward()` instead. Prefer it when
@@ -183,7 +205,7 @@ export class ForwardManager {
         targetHost: d.targetHost,
         targetPort: d.targetPort,
       }).then((handle) => {
-        this.servers.set(d.id, { kind: 'reverse-cli', handle, client })
+        this.servers.set(d.id, { kind: 'reverse-cli', handle, client, pool })
       }).catch((err) => {
         throw new Error(`远端监听 ${d.listenPort} 失败: ${(err && err.message) || err}`)
       })
@@ -196,18 +218,18 @@ export class ForwardManager {
       }
       client.forwardIn('127.0.0.1', d.listenPort, (err) => {
         if (err) return reject(new Error(`远端监听 ${d.listenPort} 失败: ${(err && err.message) || err}`))
-        this.servers.set(d.id, { kind: 'reverse', sockets: new Set(), client })
+        this.servers.set(d.id, { kind: 'reverse', sockets: new Set(), client, pool })
         resolve()
       })
     })
   }
 
-  _handleTcpip(info, accept, reject) {
+  _handleTcpip(info, accept, reject, client) {
     // Only the ssh2 backend reaches here: `ssh -R` handles the remote listener
     // and its targets entirely inside the CLI, so a 'reverse-cli' entry never
     // produces a 'tcpip' event.
     for (const entry of this.servers.values()) {
-      if (entry.kind === 'reverse' && Number(info.destPort) === Number(this._defFor(entry).listenPort)) {
+      if (entry.kind === 'reverse' && (!client || entry.client === client) && Number(info.destPort) === Number(this._defFor(entry).listenPort)) {
         const channel = accept()
         const socket = this.net.connect({ host: this._defFor(entry).targetHost, port: this._defFor(entry).targetPort })
         socket.pipe(channel)

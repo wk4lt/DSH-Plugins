@@ -51,18 +51,26 @@ const DENIAL_PREFIX = '[sandbox: '
  */
 export function isInsideRemote(target, root) {
   if (typeof target !== 'string' || typeof root !== 'string') return false
-  // POSIX-absolute only. `normalizeRemotePath` deliberately coerces a relative
-  // input to an absolute one (`tmp/foo` → `/tmp/foo`, `../foo` → `/foo`), which
-  // is right for a user-supplied path but WRONG for a fence: it would turn an
-  // unprovable root into a confident one. A root that is not absolute proves
-  // nothing, so refuse before normalizing.
+  // Absolute roots only (POSIX `/…`, Windows drive `X:\…`, or UNC `\\server\share…`).
+  // `normalizeRemotePath` deliberately coerces a relative input to an absolute one
+  // (`tmp/foo` → `/tmp/foo`, `../foo` → `/foo`), which is right for a user-supplied
+  // path but WRONG for a fence: it would turn an unprovable root into a confident one.
   if (!isPosixAbsolute(root)) return false
   const t = normalizeRemotePath(target)
-  let r = normalizeRemotePath(root)
-  if (r === '/' || r === '') return true
-  r = r.replace(/\/+$/, '')
-  if (t === r) return true
-  return t.startsWith(r + '/')
+  const r = normalizeRemotePath(root)
+  if (r === '/' || r === '') return t.startsWith('/')
+  // Windows drive (`D:\…`) and UNC (`\\server\share…`) paths normalize with `\`
+  // separators and compare case-insensitively.
+  if (r.startsWith('\\\\') || /^[a-zA-Z]:\\/.test(r)) {
+    const normWin = (s) => s.replace(/\\+$/, '').toLowerCase()
+    const nw = normWin(r)
+    const nt = normWin(t)
+    if (nt === nw) return true
+    return nt.startsWith(nw + '\\')
+  }
+  const nr = r.replace(/\/+$/, '')
+  if (t === nr) return true
+  return t.startsWith(nr + '/')
 }
 
 /**

@@ -16,6 +16,10 @@ function read(path) {
     return null
   }
 }
+export function compatibleRemoteVersion(version) {
+  const m = typeof version === 'string' && /^0\.1\.(\d+)$/.exec(version.trim())
+  return !!m && Number(m[1]) >= 20
+}
 function paths(home) {
   const starts = [
     here,
@@ -27,7 +31,7 @@ function paths(home) {
     dirname(resolve(process.argv[1] || '.')),
     process.resourcesPath,
   ].filter(Boolean)
-  function locate(env, name, version, entry, sibling) {
+  function locate(env, name, checkVersion, versionLabel, entry, sibling) {
     const paths = [process.env[env], sibling]
     for (const start of starts) {
       const req = createRequire(join(start, 'package.json'))
@@ -45,17 +49,24 @@ function paths(home) {
         p &&
         isAbsolute(p) &&
         existsSync(join(p, entry)) &&
-        read(join(p, 'package.json'))?.version === version,
+        checkVersion(read(join(p, 'package.json'))?.version),
     )
-    assert(match, '未找到 ' + name + ' ' + version + '，请将 ' + env + ' 指向该包目录后重启 DSH')
+    assert(match, '未找到 ' + name + ' ' + versionLabel + '，请将 ' + env + ' 指向该包目录后重启 DSH')
     return match
   }
   return {
-    runtime: locate('DSH_TRAINING_DSH', '@deepseek-ai/dsh', '0.2.2-rc.5', 'lib/profile-boot.js'),
+    runtime: locate(
+      'DSH_TRAINING_DSH',
+      '@deepseek-ai/dsh',
+      (v) => v === '0.2.2-rc.5',
+      '0.2.2-rc.5',
+      'lib/profile-boot.js',
+    ),
     remote: locate(
       'DSH_TRAINING_REMOTE',
       '@wk4lt/dsh-remote',
-      '0.1.20',
+      compatibleRemoteVersion,
+      '>=0.1.20 (<0.2.0)',
       'lib/index.js',
       join(here, '../dsh-remote'),
     ),

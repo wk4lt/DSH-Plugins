@@ -28,8 +28,9 @@ import iconv from 'iconv-lite'
 
 import {
   shq, normalizeRemotePath, joinRemotePath, remoteDirname, mkdirRemoteDirs,
-  toShellPath, toDisplayPath, remotePathBase, remoteWorkspaceTitle, truncate, shortHash,
+  relPathUnder, toSftpPath, toShellPath, toDisplayPath, remotePathBase, remoteWorkspaceTitle, truncate, shortHash,
 } from './paths.js'
+import { downloadFile, localDownloadPath } from './sync.js'
 import { createHostKeyGuard, isHostKeyKnown as _isHostKeyKnown } from './hostkey.js'
 import { compileIgnore, ignorePatternsFor, DEFAULT_IGNORE } from './ignore.js'
 import { friendlyMessage } from './errors.js'
@@ -692,6 +693,9 @@ export async function apply(ctx, config) {
     const created = new ActivePool(poolConfig, poolOptions)
     // Keychain-backed passwords resolve against THIS pool's machine record.
     created.passwordResolver = async () => machinePassword(eff || { id: '', password: poolConfig.password })
+    const boundMachineId = (eff && eff.id) || target.machineId || null
+    created.onReady = (client) => forwards.attach(client, { pool: created, machineId: boundMachineId })
+    created.onCloseHook = () => forwards.detach(created)
     machinePools.set(key, created)
     return created
   }
@@ -883,8 +887,9 @@ export async function apply(ctx, config) {
   // ── task + forward managers ───────────────────────────────────────────────
   const tasks = new TaskManager()
   const forwards = new ForwardManager(pool, { file: forwardsFile() })
-  pool.onReady = (client) => forwards.attach(client)
-  pool.onCloseHook = () => forwards.detach()
+  pool.onReady = (client) => forwards.attach(client, { pool, machineId: store.currentId || null })
+  pool.onCloseHook = () => forwards.detach(pool)
+  ctx.effect(() => () => forwards.detachAll(), 'dsh-remote.forwards')
 
   // ── remote instruction-file index (issue #68) ────────────────────────────
   // The core AGENTS.md loader only sees the LOCAL mirror, so a remote repo's
@@ -1330,14 +1335,20 @@ export async function apply(ctx, config) {
    */
   const sandboxModeFor = (exec) => {
     if (!remoteSandboxEnabled()) return 'danger-full-access'
+    let svc
     try {
-      const svc = ctx.get('sandboxPolicy')
-      if (svc && typeof svc.resolve === 'function') {
+      svc = ctx.get('sandboxPolicy')
+    } catch {
+      return 'read-only'
+    }
+    if (svc && typeof svc.resolve === 'function') {
+      try {
         const session = exec && exec.agent ? exec.agent.session : undefined
         const resolved = svc.resolve(session ? { session } : {})
         if (resolved && REMOTE_SANDBOX_MODES.includes(resolved.mode)) return resolved.mode
-      }
-    } catch { /* fall through to the configured default */ }
+      } catch { /* fail closed below */ }
+      return 'read-only'
+    }
     const fallback = String(config.remoteSandbox || 'inherit')
     return REMOTE_SANDBOX_MODES.includes(fallback) ? fallback : 'danger-full-access'
   }
@@ -1842,6 +1853,9 @@ export async function apply(ctx, config) {
       async execute(args, exec) {
         const upload = name === 'rw_push'
         const b = requireBinding(exec, name)
+        if (upload && !args.dryRun) {
+          requireRemoteSandbox(exec, 'write', { tool: name, path: b.ws })
+        }
         const local = !upload && !b.bound && !args.dryRun
           ? ensureMirror(b.ws, b.host, b.username, b.port, { alias: aliasOf(activeMachine()) })
           : b.mirrorDir || mirrorDirFor(b.ws, b.host, b.username, b.port)
@@ -2024,10 +2038,10 @@ export async function apply(ctx, config) {
       output: okOut,
       async execute(args, exec) {
         const b = requireMachine(exec, 'rw_write_file')
-        // Remote sandbox fence: a write must be permitted by this session's resolved mode.
-        requireRemoteSandbox(exec, 'write', { tool: 'rw_write_file', path: String(args.path || '') })
         const p = resolveRemoteArg(b, args.path)
         if (!p || p === '/') throw new Error('rw_write_file: a file path is required')
+        // Remote sandbox fence: check the resolved final path against this session's mode.
+        requireRemoteSandbox(exec, 'write', { tool: 'rw_write_file', path: p })
         const content = String(args.content == null ? '' : args.content)
         const sftp = await b.pool.sftp()
         if (args.mkdir !== false) await mkdirRemoteDirs(sftp, remoteDirname(p))
@@ -2063,8 +2077,6 @@ export async function apply(ctx, config) {
       output: okOut,
       async execute(args, exec) {
         const b = requireMachine(exec, 'rw_edit')
-        // Remote sandbox fence: a write must be permitted by this session's resolved mode.
-        requireRemoteSandbox(exec, 'write', { tool: 'rw_edit', path: String(args.path || args.file_path || '') })
         // Presence must be checked on the RAW argument, not on the resolved
         // path: resolveRemoteArg falls back to the workspace root for an empty
         // string, so `!p` would never fire and a pathless rw_edit would silently
@@ -2076,6 +2088,8 @@ export async function apply(ctx, config) {
         }
         const p = resolveRemoteArg(b, rawPath)
         if (!p || p === '/') throw new Error('rw_edit: a file path is required — pass path (alias: file_path)')
+        // Remote sandbox fence: check the resolved final path against this session's mode.
+        requireRemoteSandbox(exec, 'write', { tool: 'rw_edit', path: p })
         const oldRaw = args.old ?? args.old_string
         const newRaw = args.new ?? args.new_string
         if (oldRaw == null) throw new Error('rw_edit: old text is required — pass old (alias: old_string)')
@@ -2143,10 +2157,10 @@ export async function apply(ctx, config) {
       output: okOut,
       async execute(args, exec) {
         const b = requireMachine(exec, 'rw_append')
-        // Remote sandbox fence: a write must be permitted by this session's resolved mode.
-        requireRemoteSandbox(exec, 'write', { tool: 'rw_append', path: String(args.path || '') })
         const p = resolveRemoteArg(b, args.path)
         if (!p || p === '/') throw new Error('rw_append: a file path is required')
+        // Remote sandbox fence: check the resolved final path against this session's mode.
+        requireRemoteSandbox(exec, 'write', { tool: 'rw_append', path: p })
         const sftp = await b.pool.sftp()
         let existing = ''
         try { existing = decodeBuf(await sftp.readFile(p), args.encoding || config.encoding) } catch { /* new file */ }
@@ -2168,10 +2182,10 @@ export async function apply(ctx, config) {
       output: textOut,
       async execute(args, exec) {
         const b = requireMachine(exec, 'rw_mkdir')
-        // Remote sandbox fence: a write must be permitted by this session's resolved mode.
-        requireRemoteSandbox(exec, 'write', { tool: 'rw_mkdir', path: String(args.path || '') })
         const p = resolveRemoteArg(b, args.path)
         if (!p || p === '/') throw new Error('rw_mkdir: a directory path is required')
+        // Remote sandbox fence: check the resolved final path against this session's mode.
+        requireRemoteSandbox(exec, 'write', { tool: 'rw_mkdir', path: p })
         const sftp = await b.pool.sftp()
         await mkdirRemoteDirs(sftp, p)
         audit('mkdir', `mkdir ${p}`, 0, b)
@@ -2190,10 +2204,10 @@ export async function apply(ctx, config) {
       output: okOut,
       async execute(args, exec) {
         const b = requireMachine(exec, 'rw_remove')
-        // Remote sandbox fence: a write must be permitted by this session's resolved mode.
-        requireRemoteSandbox(exec, 'write', { tool: 'rw_remove', path: String(args.path || '') })
         const p = resolveRemoteArg(b, args.path)
         if (!p || p === '/') throw new Error('rw_remove: a path is required')
+        // Remote sandbox fence: check the resolved final path against this session's mode.
+        requireRemoteSandbox(exec, 'write', { tool: 'rw_remove', path: p })
         const sftp = await b.pool.sftp()
         const st = await sftp.stat(p).catch(() => null)
         if (!st) return { ok: false, text: `not found: ${p}` }
@@ -2220,12 +2234,12 @@ export async function apply(ctx, config) {
       output: textOut,
       async execute(args, exec) {
         const b = requireMachine(exec, 'rw_move')
-        // Remote sandbox fence: a write must be permitted by this session's resolved mode.
-        requireRemoteSandbox(exec, 'write', { tool: 'rw_move', path: String(args.source || args.path || '') })
-        requireRemoteSandbox(exec, 'write', { tool: 'rw_move', path: String(args.dest || '') })
-        const p = resolveRemoteArg(b, args.path)
+        const p = resolveRemoteArg(b, args.source || args.path)
         const d = resolveRemoteArg(b, args.dest)
         if (!p || !d || p === '/') throw new Error('rw_move: both path and dest are required')
+        // Remote sandbox fence: validate both resolved source and destination paths.
+        requireRemoteSandbox(exec, 'write', { tool: 'rw_move', path: p })
+        requireRemoteSandbox(exec, 'write', { tool: 'rw_move', path: d })
         const sftp = await b.pool.sftp()
         await mkdirRemoteDirs(sftp, remoteDirname(d))
         await sftp.rename(p, d)
@@ -2395,14 +2409,19 @@ export async function apply(ctx, config) {
         if (!p || p === '/') throw new Error('rw_download: a remote file path is required')
         const sftp = await b.pool.sftp()
         let local
+        const useSafeDownload = !args.localPath
         if (args.localPath) {
           local = path.resolve(String(args.localPath))
         } else {
           const ws = b.ws
           if (!ws) throw new Error('rw_download: no remote workspace set — pass localPath explicitly')
+          if (p.startsWith('/') && p.includes('\\')) {
+            throw new Error('rw_download: invalid character in remote download path')
+          }
           const base = b.mirrorDir || mirrorDirFor(ws, b.host, b.username, b.port)
-          const rel = p.startsWith(ws) ? p.slice(ws.length).replace(/^\/+/, '') : p.slice(1)
-          local = path.join(base, rel)
+          const workspaceRel = relPathUnder(ws, p)
+          const rel = workspaceRel ?? toSftpPath(p).replace(/^\//, '')
+          local = localDownloadPath(base, rel, false)
         }
         const st = await sftp.stat(p)
         if (!st.isFile()) throw new Error(`rw_download: expected a remote file at ${p}`)
@@ -2410,7 +2429,11 @@ export async function apply(ctx, config) {
           throw new Error(`rw_download: file is ${st.size} bytes (over ${config.maxFileBytes} cap)`)
         }
         mkdirSync(path.dirname(local), { recursive: true })
-        await sftp.fastGet(p, local)
+        if (useSafeDownload) {
+          await downloadFile(sftp, p, local, st)
+        } else {
+          await sftp.fastGet(p, local)
+        }
         const bytes = existsSync(local) ? statSync(local).size : 0
         return { ok: true, bytes, text: `downloaded ${bytes} bytes from ${p} → ${local}` }
       },
@@ -2427,11 +2450,11 @@ export async function apply(ctx, config) {
       output: okOut,
       async execute(args, exec) {
         const b = requireMachine(exec, 'rw_upload')
-        // Remote sandbox fence: a write must be permitted by this session's resolved mode.
-        requireRemoteSandbox(exec, 'write', { tool: 'rw_upload', path: String(args.path || '') })
         const rp = resolveRemoteArg(b, args.path)
         const lp = String(args.localPath || '')
         if (!rp || rp === '/' || !lp) throw new Error('rw_upload: both localPath and a remote path are required')
+        // Remote sandbox fence: check the resolved final destination path.
+        requireRemoteSandbox(exec, 'write', { tool: 'rw_upload', path: rp })
         if (!existsSync(lp)) throw new Error(`rw_upload: local file not found: ${lp}`)
         const sftp = await b.pool.sftp()
         await mkdirRemoteDirs(sftp, remoteDirname(rp))
@@ -2459,10 +2482,17 @@ export async function apply(ctx, config) {
       async execute(args, exec) {
         const port = Number(args.listenPort)
         if (!port || port < 1 || port > 65535) throw new Error('rw_forward: a valid listenPort is required')
+        const b = requireMachine(exec, 'rw_forward')
         // Remote sandbox fence: a forward opens a network path into the remote.
         requireRemoteSandbox(exec, 'tunnel', { tool: 'rw_forward' })
         const dir = args.direction === 'reverse' ? 'reverse' : 'local'
-        const existing = forwards.list().find((f) => Number(f.listenPort) === port && f.direction === dir)
+        const fwdMachineId = b.bound
+          ? (b.machineId || machineRecordFor(b)?.id || poolKey(b))
+          : (store.currentId || null)
+        const matchesOwner = (f) => (b.bound
+          ? f.machineId === fwdMachineId
+          : (!f.machineId || f.machineId === fwdMachineId))
+        const existing = forwards.list().find((f) => Number(f.listenPort) === port && f.direction === dir && matchesOwner(f))
         if (args.remove) {
           if (!existing) return { text: `no forward on port ${port} to remove` }
           forwards.remove(existing.id)
@@ -2475,10 +2505,10 @@ export async function apply(ctx, config) {
           targetHost: args.targetHost || '127.0.0.1',
           targetPort: Number(args.targetPort) || port,
           autoStart: !!args.autoStart,
-          machineId: store.currentId,
+          machineId: fwdMachineId,
         })
-        const r = await forwards.start(d)
-        audit('forward', `${d.direction} forward ${port} → ${d.targetHost}:${d.targetPort}`, r.ok ? 0 : 1)
+        const r = await forwards.start(d, { pool: b.pool, machineId: fwdMachineId })
+        audit('forward', `${d.direction} forward ${port} → ${d.targetHost}:${d.targetPort}`, r.ok ? 0 : 1, b)
         if (!r.ok) throw new Error(r.error)
         return { text: `${d.direction} forward active: 127.0.0.1:${port} → ${d.targetHost}:${d.targetPort} (id=${d.id})` }
       },
@@ -3862,7 +3892,15 @@ export async function apply(ctx, config) {
             const d = forwards.list().find((f) => f.id === body.id)
             if (!d) return sendJson(res, 404, { ok: false, error: 'forward not found' })
             if (action === 'start') {
-              const r = await forwards.start(d)
+              let targetPool = pool
+              let targetMachineId = d.machineId || store.currentId || null
+              if (d.machineId && d.machineId !== store.currentId) {
+                const record = machines[machineIndex(d.machineId)]
+                if (!record) return sendJson(res, 404, { ok: false, error: 'forward target machine not found' })
+                targetPool = poolForMachine({ ...identityOf(record), alias: aliasOf(record), machineId: record.id })
+                targetMachineId = record.id
+              }
+              const r = await forwards.start(d, { pool: targetPool, machineId: targetMachineId })
               if (!r.ok) return sendJson(res, 500, { ok: false, error: r.error })
             } else {
               forwards.stop(d.id)
