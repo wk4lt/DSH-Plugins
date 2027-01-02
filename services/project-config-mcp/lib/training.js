@@ -1,5 +1,13 @@
 // Studio is the coordinator. It never runs model-generated commands.
-import { desktopConfig, verifyTarget, startRun, original, replaceBody, skillBundleKey } from './desktop.js'
+import {
+  desktopConfig,
+  verifyTarget,
+  startRun,
+  startUserDshRun,
+  original,
+  replaceBody,
+  skillBundleKey,
+} from './desktop.js'
 import { DatabaseSync } from 'node:sqlite'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
@@ -48,6 +56,80 @@ function report(r) {
     dataset: r.dataset_sha256?.slice(0, 64),
   }
 }
+function validateSuite(input) {
+  check(input && typeof input === 'object', '题库数据无效')
+  const name = clean(input.name, 100)
+  const description = String(input.description || '').trim().slice(0, 500)
+  check(Array.isArray(input.cases) && input.cases.length > 0 && input.cases.length <= 200, '题库须包含 1–200 道题')
+  const counts = { train: 0, val: 0, test: 0 }
+  const ids = new Set(),
+    groups = new Map(),
+    questions = new Set()
+  const cases = input.cases.map((raw, i) => {
+    check(raw && typeof raw === 'object', `第 ${i + 1} 题格式无效`)
+    const id = clean(raw.id, 120)
+    check(/^[A-Za-z0-9_.-]+$/.test(id) && !ids.has(id), `第 ${i + 1} 题 ID 重复或含非法字符`)
+    const split = clean(raw.split, 10)
+    check(split in counts, `题目 ${id} 分组须为 train / val / test`)
+    const group = clean(raw.group || id, 120)
+    if (groups.has(group)) check(groups.get(group) === split, `题目 ${id} 同组 ${group} 不能跨集合`)
+    else groups.set(group, split)
+    const task = String(raw.task || '').trim()
+    check(task && task.length <= 16000, `题目 ${id} 内容不能为空且最多 16000 字`)
+    const qKey = task.replace(/\s+/g, '').toLowerCase()
+    check(!questions.has(qKey), `题目 ${id} 与其他题目内容重复`)
+    const rubric = String(raw.rubric || '').trim().slice(0, 16000)
+    const reference = String(raw.reference || '').trim().slice(0, 32000)
+    const verify_cmd = String(raw.verify_cmd || '').trim().slice(0, 4000)
+    const verify_gate = !!raw.verify_gate
+    check(rubric || verify_cmd, `题目 ${id} 须至少填写评分标准 (rubric) 或验收命令 (verify_cmd)`)
+    ids.add(id)
+    questions.add(qKey)
+    counts[split]++
+    return { id, split, group, task, rubric, reference, verify_cmd, verify_gate }
+  })
+  check(counts.train > 0 && counts.val > 0 && counts.test > 0, 'train、val、test 三组均须至少有 1 道题')
+  return { name, description, cases, ...counts }
+}
+const sampleSuiteData = () => ({
+  name: 'SW 工作区设计与编码示例',
+  description: '读取用户目录及 ~/SW 参考代码，在临时目录产出设计文档与新代码，按 Rubric + 编译检查混合评分',
+  cases: [
+    {
+      id: 'sw-design-train',
+      split: 'train',
+      group: 'design',
+      task: '检查用户目录下的现有项目结构（如 ~/SW），在当前临时工作目录编写一份模块改造设计文档 design.md，明确输入输出接口、关键数据结构、异常边界和验证步骤。',
+      rubric:
+        '1. 准确结合用户目录中的真实代码/目录结构（0.35分）；2. design.md 结构清晰，包含接口定义与边界/异常处理（0.40分）；3. 验证方案可执行且未修改临时目录以外的文件（0.25分）。',
+      reference: '',
+      verify_cmd: 'test -s design.md',
+      verify_gate: false,
+    },
+    {
+      id: 'sw-code-val',
+      split: 'val',
+      group: 'codegen',
+      task: '结合用户目录中的代码风格，在当前临时工作目录编写一个独立的工具脚本或小型示例源码及说明文档 solution.md，说明如何调用已有环境变量进行构建或验证。',
+      rubric:
+        '1. solution.md 清晰说明环境依赖与构建步骤（0.40分）；2. 生成的代码/脚本语法正确、注释清晰且符合工程规范（0.40分）；3. 严格仅在临时目录写入（0.20分）。',
+      reference: '',
+      verify_cmd: 'test -s solution.md',
+      verify_gate: false,
+    },
+    {
+      id: 'sw-review-test',
+      split: 'test',
+      group: 'review',
+      task: '浏览用户目录下的主要模块，在当前临时工作目录输出一份风险排查报告 review.md，列出至少 3 个可验证的潜在风险点及具体修复建议。',
+      rubric:
+        '1. 每个风险点都给出真实文件路径或明确依据（0.40分）；2. 风险定性准确、不编造不存在的代码（0.35分）；3. 修复建议具体可落地（0.25分）。',
+      reference: '',
+      verify_cmd: 'test -s review.md',
+      verify_gate: false,
+    },
+  ],
+})
 export function trainingApi(dataDir, project, account) {
   const dir = join(dataDir, 'training')
   mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -57,12 +139,32 @@ export function trainingApi(dataDir, project, account) {
     CREATE TABLE IF NOT EXISTS nodes (id TEXT PRIMARY KEY, project TEXT, name TEXT, hash TEXT, expires INTEGER, seen INTEGER, catalog TEXT);
     CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, project TEXT, node TEXT, state TEXT, created INTEGER, touched INTEGER, lease TEXT, meta TEXT, original TEXT, candidate TEXT, report TEXT, result INTEGER, reason TEXT);
     CREATE TABLE IF NOT EXISTS desktops (node TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS user_dsh_nodes (node TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS suites (id TEXT PRIMARY KEY, project TEXT, name TEXT, description TEXT, cases TEXT, updated INTEGER);
     CREATE INDEX IF NOT EXISTS scope ON jobs(project,created);
+    CREATE INDEX IF NOT EXISTS suite_scope ON suites(project,updated);
     CREATE TABLE IF NOT EXISTS events (job TEXT, seq INTEGER, kind TEXT, stamp INTEGER, detail TEXT, PRIMARY KEY(job,seq));
   `)
   const run = (s, ...a) => sql.prepare(s).run(...a)
   const one = (s, ...a) => sql.prepare(s).get(...a)
   const all = (s, ...a) => sql.prepare(s).all(...a)
+  const projectSuites = (pid) =>
+    all('SELECT id,name,description,cases,updated FROM suites WHERE project=? ORDER BY updated DESC', pid).map(
+      (row) => {
+        const cases = JSON.parse(row.cases)
+        const count = (split) => cases.filter((c) => c.split === split).length
+        return {
+          id: row.id,
+          name: row.name,
+          description: row.description,
+          train: count('train'),
+          val: count('val'),
+          test: count('test'),
+          cases,
+          updated: row.updated,
+        }
+      },
+    )
   function expire() {
     const time = Date.now()
     run('DELETE FROM nodes WHERE seen=0 AND expires<?', time)
@@ -77,9 +179,12 @@ export function trainingApi(dataDir, project, account) {
   }
   const active = new Map()
   let closing = false
-  function updateNode(n, b, desktop) {
-    check(Array.isArray(b.suites) && b.suites.length > 0 && b.suites.length <= 100, '请配置数据集')
-    const suites = b.suites.map((s) => ({
+  function updateNode(n, b, desktop, userDsh = false) {
+    if (!userDsh) {
+      check(Array.isArray(b.suites) && b.suites.length > 0 && b.suites.length <= 100, '请配置数据集')
+    }
+    const rawSuites = Array.isArray(b.suites) ? b.suites : []
+    const suites = rawSuites.map((s) => ({
       name: clean(s.name),
       train: integer(s.train, 5000),
       val: integer(s.val, 5000),
@@ -88,8 +193,10 @@ export function trainingApi(dataDir, project, account) {
     check(new Set(suites.map((s) => s.name)).size === suites.length, '数据集重名')
     const catalog = {
       desktop,
-      model: clean(b.model, 160),
-      teacher: clean(b.teacher, 160),
+      userDsh,
+      model: clean(b.model || '用户 DSH 默认模型', 160),
+      teacher: clean(b.teacher || b.model || '用户 DSH 默认模型', 160),
+      machine: b.machine ? clean(String(b.machine), 160) : undefined,
       suites,
       maxSteps: integer(b.maxSteps, 10000),
       maxSeconds: integer(b.maxSeconds, 86400),
@@ -103,17 +210,105 @@ export function trainingApi(dataDir, project, account) {
     check(token && !req.headers.origin, '执行端凭据无效', 401)
     const n = one('SELECT * FROM nodes WHERE hash=?', digest(token))
     check(n, '执行端未配对或已撤销', 401)
-    if (b.action === 'pair' || b.action === 'desktopPair') {
+    if (b.action === 'pair' || b.action === 'desktopPair' || b.action === 'userDshPair') {
       const desktop = b.action === 'desktopPair'
+      const userDsh = b.action === 'userDshPair'
       if (desktop) verifyTarget(desktopConfig(n.project).target, b)
       check(n.seen === 0 && n.expires >= now, '配对码已失效', 401)
       const key = secret()
       run('UPDATE nodes SET hash=?,seen=?,expires=0 WHERE id=?', digest(key), now, n.id)
       if (desktop) run('INSERT INTO desktops VALUES (?)', n.id)
+      if (userDsh) run('INSERT INTO user_dsh_nodes VALUES (?)', n.id)
       return { key, name: n.name, id: n.id, project: n.project }
     }
     check(n.seen > 0, '请先配对', 401)
     const desktop = !!one('SELECT 1 FROM desktops WHERE node=?', n.id)
+    const userDsh = !!one('SELECT 1 FROM user_dsh_nodes WHERE node=?', n.id)
+    if (userDsh) {
+      const task = active.get(n.id)
+      if (b.action === 'userDshStop') {
+        run('UPDATE nodes SET seen=? WHERE id=?', now - 16000, n.id)
+        if (task) {
+          run("UPDATE jobs SET state='stopping' WHERE id=? AND state='running'", task.job)
+          task.stop()
+        }
+        return { stop: true }
+      }
+      if (task) {
+        const state = one('SELECT state FROM jobs WHERE id=?', task.job)?.state
+        if (state !== 'running') {
+          task.stop()
+          return { stop: true }
+        }
+        run('UPDATE nodes SET seen=? WHERE id=?', now, n.id)
+        run('UPDATE jobs SET touched=? WHERE id=?', now, task.job)
+        return task.route(b)
+      }
+      check(b.action === 'userDshPoll', '会话已结束', 409)
+      const suites = projectSuites(n.project)
+      updateNode(
+        n,
+        {
+          model: b.model || '用户 DSH 默认模型',
+          teacher: b.teacher || b.model || '用户 DSH 默认模型',
+          machine: b.machine || '',
+          suites: suites.map(({ name, train, val, test }) => ({ name, train, val, test })),
+          maxSteps: Number.isSafeInteger(b.maxSteps) ? b.maxSteps : 40,
+          maxSeconds: Number.isSafeInteger(b.maxSeconds) ? b.maxSeconds : 600,
+        },
+        true,
+        true,
+      )
+      if (one("SELECT 1 FROM jobs WHERE node=? AND state IN ('running','stopping')", n.id)) return {}
+      const j = one("SELECT * FROM jobs WHERE node=? AND state='queued' ORDER BY created LIMIT 1", n.id)
+      if (!j) return {}
+      const m = JSON.parse(j.meta)
+      const suite = suites.find((s) => s.name === m.suite)
+      if (!suite) {
+        run("UPDATE jobs SET state='failed',reason='题库已被删除，请重新创建' WHERE id=?", j.id)
+        return {}
+      }
+      const lease = secret()
+      run("UPDATE jobs SET state='running',touched=?,lease=? WHERE id=?", now, digest(lease), j.id)
+      const job = {
+        id: j.id,
+        lease,
+        original: j.original,
+        steps: m.steps,
+        seconds: m.seconds,
+        batch: m.batch,
+        rounds: m.rounds,
+        suite: m.suite,
+      }
+      const push = (data) => record(n, { id: j.id, lease, ...data })
+      try {
+        const task = startUserDshRun(
+          dir,
+          suite,
+          job,
+          m,
+          project(n.project).current(),
+          (e) => push({ action: 'sync', events: [e] }),
+          (result) => {
+            active.delete(n.id)
+            if (closing) return
+            try {
+              push({ action: 'finish', ...result })
+            } catch {
+              run(
+                "UPDATE jobs SET state='failed',reason='候选或评测无效' WHERE id=? AND state='running'",
+                j.id,
+              )
+            }
+          },
+        )
+        active.set(n.id, task)
+        return { job: j.id }
+      } catch (err) {
+        push({ action: 'finish', error: err.status ? err.message : '无法启动后台 GEPA 调度进程' })
+        return {}
+      }
+    }
     if (desktop) {
       const task = active.get(n.id)
       if (b.action === 'desktopStop') {
@@ -280,8 +475,55 @@ export function trainingApi(dataDir, project, account) {
           409,
         )
         run('DELETE FROM desktops WHERE node IN (SELECT id FROM nodes WHERE project=? AND id=?)', id, b.node)
+        run(
+          'DELETE FROM user_dsh_nodes WHERE node IN (SELECT id FROM nodes WHERE project=? AND id=?)',
+          id,
+          b.node,
+        )
         run('DELETE FROM nodes WHERE project=? AND id=?', id, b.node)
         return { ok: true }
+      }
+      if (action === 'suiteSave') {
+        p.current()
+        const v = validateSuite(b)
+        const existingId = b.id && /^[a-f0-9-]{36}$/.test(String(b.id)) ? String(b.id) : null
+        const dup = one('SELECT id FROM suites WHERE project=? AND name=?', id, v.name)
+        check(!dup || dup.id === existingId, '已存在同名题库')
+        const sid = existingId && one('SELECT 1 FROM suites WHERE project=? AND id=?', id, existingId) ? existingId : randomUUID()
+        run(
+          'INSERT INTO suites (id,project,name,description,cases,updated) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description, cases=excluded.cases, updated=excluded.updated',
+          sid,
+          id,
+          v.name,
+          v.description,
+          JSON.stringify(v.cases),
+          now,
+        )
+        return { id: sid, ...v, updated: now }
+      }
+      if (action === 'suiteDelete') {
+        p.current()
+        const sid = clean(b.id, 60)
+        run('DELETE FROM suites WHERE project=? AND id=?', id, sid)
+        return { ok: true }
+      }
+      if (action === 'suiteSample') {
+        p.current()
+        const sample = sampleSuiteData()
+        const existing = one('SELECT id FROM suites WHERE project=? AND name=?', id, sample.name)
+        if (existing) return { id: existing.id, ...validateSuite(sample), updated: now }
+        const v = validateSuite(sample)
+        const sid = randomUUID()
+        run(
+          'INSERT INTO suites (id,project,name,description,cases,updated) VALUES (?,?,?,?,?,?)',
+          sid,
+          id,
+          v.name,
+          v.description,
+          JSON.stringify(v.cases),
+          now,
+        )
+        return { id: sid, ...v, updated: now }
       }
       if (!action) {
         const nodes = all(
@@ -315,6 +557,7 @@ export function trainingApi(dataDir, project, account) {
         }
         return {
           nodes,
+          suites: projectSuites(id),
           jobs: all(
             'SELECT id,state,created,meta,result,reason FROM jobs WHERE project=? ORDER BY created DESC LIMIT 150',
             id,
@@ -325,8 +568,11 @@ export function trainingApi(dataDir, project, account) {
       const n = one('SELECT * FROM nodes WHERE project=? AND id=?', id, b.node)
       check(n?.catalog && n.seen > now - 15000, '执行端离线，请检查连接', 409)
       const cat = JSON.parse(n.catalog)
-      const suite = cat.suites.find((s) => s.name === b.suite)
-      check(suite, '数据集不存在')
+      const suiteList = cat.userDsh
+        ? projectSuites(id).map(({ name, train, val, test }) => ({ name, train, val, test }))
+        : cat.suites
+      const suite = suiteList.find((s) => s.name === b.suite)
+      check(suite, '数据集不存在，请先在题库管理中创建题库')
       const db = p.current(),
         base = read(p.latest),
         latest = base?.revision || 0
@@ -474,7 +720,7 @@ export function trainingApi(dataDir, project, account) {
           '需要 POST JSON',
           405,
         )
-      const b = get ? {} : await body(req, node ? 20 * 1024 * 1024 : 32768)
+      const b = get ? {} : await body(req, node ? 20 * 1024 * 1024 : 2 * 1024 * 1024)
       check(b && typeof b === 'object', '数据无效')
       expire()
       if (node) {
@@ -484,7 +730,7 @@ export function trainingApi(dataDir, project, account) {
       if (req.headers.origin) check(new URL(req.headers.origin).host === req.headers.host, '来源不匹配', 403)
       check(account.session(req), '请重新登录', 401)
       const match = path.match(
-        /^\/api\/admin\/training\/([0-9a-f-]{36})(?:\/([0-9a-f-]{36}))?(?:\/(create|pair|revoke|publish|cancel|reject))?$/,
+        /^\/api\/admin\/training\/([0-9a-f-]{36})(?:\/([0-9a-f-]{36}))?(?:\/(create|pair|revoke|publish|cancel|reject|suiteSave|suiteDelete|suiteSample))?$/,
       )
       check(match && get === !match[3], '训练接口不存在', 404)
       return sendJson(res, 200, admin(match[1], match[2], match[3], b, url))

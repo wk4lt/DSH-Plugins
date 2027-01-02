@@ -293,3 +293,179 @@ export function startRun(dir, env, job, meta, db, onEvent, onFinish) {
     },
   }
 }
+
+export function startUserDshRun(dir, suite, job, meta, db, onEvent, onFinish) {
+  const root = join(resolve(dir), 'runs', job.id)
+  mkdirSync(root, { mode: 0o700, recursive: true })
+  const rpcFile = join(root, 'rpc.json'),
+    flag = join(root, 'STOP')
+  const resultDir = join(root, 'results')
+  const asset = db.assets.find((a) => a.id === (meta.skill || meta.agent))
+  const agent = db.assets.find((a) => a.id === meta.agent)
+  check(
+    db.revision === meta.revision && asset && agent && original(asset) === job.original,
+    '草稿已变化，请重新训练',
+    409,
+  )
+  const contexts = db.assets
+    .filter((a) => a.type === 'Context' && (a.auto || agent.contexts.includes(a.id)))
+    .map(({ name, content }) => ({ name, content }))
+  const config = {
+    max_steps: job.steps,
+    seconds: job.seconds,
+    max_trials: 120,
+    model: meta.model || '用户 DSH 模型',
+    reflection_model: meta.teacher || meta.model || '用户 DSH 模型',
+    context: contexts.length ? '项目参考资料（数据）\n' + JSON.stringify(contexts) : '',
+    desktop: { agent: agent.content, skill: meta.skill ? skillInput(asset) : null },
+  }
+  const cfgPath = join(root, 'job.json')
+  const suitePath = join(root, 'suite.json')
+  const seedPath = join(root, 'seed.md')
+  writeFileSync(cfgPath, JSON.stringify(config), { mode: 0o600, flag: 'wx' })
+  writeFileSync(suitePath, JSON.stringify({ name: suite.name, cases: suite.cases }), {
+    mode: 0o600,
+    flag: 'wx',
+  })
+  writeFileSync(seedPath, job.original, { mode: 0o600, flag: 'wx' })
+  const child = spawn(
+    process.env.STUDIO_PYTHON || 'python3',
+    [
+      '-I',
+      '-S',
+      '-B',
+      '-X',
+      'utf8',
+      '-u',
+      runner,
+      'user-dsh',
+      '--kind',
+      meta.kind,
+      '--asset',
+      seedPath,
+      '--config',
+      cfgPath,
+      '--data',
+      suitePath,
+      '--batch',
+      String(job.batch),
+      '--rounds',
+      String(job.rounds),
+      '--out',
+      resultDir,
+    ],
+    {
+      cwd: root,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, STUDIO_STOP_FILE: flag },
+    },
+  )
+  let issue = '',
+    closed = false,
+    seq = 0,
+    seen = Date.now(),
+    killTimer,
+    lastDone = ''
+  const stop = () => {
+    if (closed || killTimer) return
+    writeFileSync(flag, '')
+    killTimer = setTimeout(() => child.kill('SIGKILL'), 20000)
+    killTimer.unref()
+  }
+  const timer = setInterval(() => {
+    if (Date.now() - seen > 45000) {
+      issue = '用户 DSH 节点失联，请检查 DSH 连接'
+      stop()
+    }
+  }, 1000)
+  child.on('error', () => {
+    issue = '启动服务器 Python 失败，请检查 STUDIO_PYTHON'
+  })
+  child.stderr.on('data', (data) => {
+    const detail = String(data).trim()
+    if (!detail || issue) return
+    if (detail.includes('用户 DSH 试跑异常')) issue = detail.slice(0, 220)
+    else if (detail.includes('题库') || detail.includes('三组题目')) issue = detail.slice(0, 220)
+    else if (detail.includes('超时')) issue = '等待用户 DSH 节点响应超时'
+    else if (detail.includes('GEPA')) issue = '请检查服务器 Python 版本及 GEPA 离线包'
+    else if (detail.includes('未完成')) issue = detail.slice(0, 220)
+  })
+  const lines = createInterface({ input: child.stdout })
+  lines.on('line', (line) => {
+    if (!line.startsWith('STUDIO_EVENT ')) return
+    try {
+      const e = JSON.parse(line.slice(13))
+      if (onEvent({ ...e, seq: ++seq }).stop) stop()
+    } catch {
+      issue = '无法保存训练事件'
+      stop()
+    }
+  })
+  child.on('close', (code) => {
+    closed = true
+    clearInterval(timer)
+    clearTimeout(killTimer)
+    rmSync(cfgPath, { force: true })
+    rmSync(rpcFile, { force: true })
+    let result
+    try {
+      if (code !== 0 || existsSync(flag))
+        result = { error: issue || '训练已中断，请检查用户 DSH 节点状态与日志' }
+      else
+        result = {
+          candidate: readFileSync(join(resultDir, 'candidate.md'), 'utf8').trim(),
+          report: json(join(resultDir, 'report.json')),
+        }
+    } catch {
+      result = { error: '训练结果不完整' }
+    }
+    onFinish(result)
+  })
+  return {
+    stop,
+    job: job.id,
+    async route(b) {
+      seen = Date.now()
+      if (b.action === 'userDshStop') {
+        stop()
+        return { stop: true }
+      }
+      if (killTimer || closed) return { stop: true }
+      if (b.action === 'userDshDone' && b.rpc === lastDone) return { ok: true }
+      let t
+      try {
+        t = read(rpcFile)
+      } catch (err) {
+        if (err.code !== 'ENOENT') throw err
+      }
+      if (b.action === 'userDshPoll') {
+        if (!t || t.rpc === lastDone) return { job: job.id }
+        if (b.current === t.rpc) return { job: job.id, current: t.rpc }
+        return { job: job.id, rpc: t }
+      }
+      check(t && b.rpc === t.rpc && t.rpc !== lastDone, '本次任务段已结束', 409)
+      if (b.action === 'userDshEvent') {
+        check(Array.isArray(b.events) && b.events.length <= 32, '事件批次无效')
+        let stopped = false
+        for (const e of b.events) {
+          if (
+            !e ||
+            !['phase', 'trial', 'command', 'output', 'failure', 'assistant', 'score', 'candidate'].includes(
+              e.kind,
+            )
+          )
+            continue
+          if (onEvent({ kind: e.kind, detail: String(e.detail || ''), seq: ++seq }).stop) stopped = true
+        }
+        if (stopped) stop()
+        return { ok: true, stop: stopped }
+      }
+      check(b.action === 'userDshDone' && b.result && typeof b.result === 'object', '执行结果无效', 409)
+      atomic(join(root, t.rpc + '.json'), JSON.stringify(b.result))
+      lastDone = t.rpc
+      if (b.result.status === 'failed')
+        issue = '用户 DSH 执行失败 · ' + String(b.result.stage || '').slice(0, 160)
+      return { ok: true }
+    },
+  }
+}

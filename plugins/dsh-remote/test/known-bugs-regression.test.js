@@ -297,3 +297,55 @@ test('BUG-007: rw_forward uses the session-bound host instead of the global acti
   const afterList = (await host.call('/dsh-remote/forwards', { method: 'GET' })).json.forwards
   assert.equal(afterList.some((f) => f.listenPort === listenPort && f.machineId === 'machine-a'), false)
 })
+
+test('Training bridge binds temp dir as writable while keeping /home/<user> read-only even if global sandbox is off', async (t) => {
+  const ssh = await startFakeSsh({
+    fs: {
+      '/home/alice/SW/core.h': '#pragma once\nint sw_init();\n',
+      '/tmp/dsh-train-abc/': null,
+    },
+  })
+  t.after(() => ssh.close())
+
+  const host = await createHost({
+    machines: [machine(ssh.machine({ id: 'dev-1', username: 'alice', workspace: '/home/alice' }))],
+    currentId: 'dev-1',
+    config: { remoteSandbox: 'off' },
+  })
+  t.after(() => host.dispose())
+
+  const bridge = host.ctx[Symbol.for('@wk4lt/dsh-remote/bridge')]
+  assert.ok(bridge, 'dsh-remote should register training bridge')
+  assert.equal(bridge.listMachines()[0].id, 'dev-1')
+
+  const unbind = bridge.bindSession('train-sess-1', {
+    machineId: 'dev-1',
+    remotePath: '/tmp/dsh-train-abc',
+    sandboxMode: 'workspace-write',
+  })
+  t.after(() => unbind())
+
+  const trainExec = {
+    agent: {
+      id: 'train-sess-1',
+      session: { id: 'train-sess-1', header: { cwd: host.home, createdAt: Date.now() } },
+    },
+  }
+
+  // Reading /home/alice/SW/core.h is ALLOWED.
+  const readRes = await host.tool('rw_read_file').execute({ path: '/home/alice/SW/core.h' }, trainExec)
+  assert.match(readRes.text, /sw_init/)
+
+  // Writing into /home/alice/SW is BLOCKED by workspace-write even though global remoteSandbox is 'off'.
+  await assert.rejects(
+    host.tool('rw_write_file').execute({ path: '/home/alice/SW/hack.h', content: 'oops' }, trainExec),
+    /sandbox:.*workspace-write/,
+  )
+
+  // Writing into /tmp/dsh-train-abc/design.md is ALLOWED.
+  const writeRes = await host.tool('rw_write_file').execute(
+    { path: '/tmp/dsh-train-abc/design.md', content: '# Design' },
+    trainExec,
+  )
+  assert.match(writeRes.text, /design\.md/)
+})

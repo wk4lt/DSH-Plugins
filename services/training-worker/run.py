@@ -466,10 +466,16 @@ def main():
     mode = train.add_mutually_exclusive_group(required=True)
     mode.add_argument("--snapshot", type=Path, help="DSH 新会话首轮请求")
     mode.add_argument("--direct", action="store_true", help="显式跳过宿主提示词")
-    for cmd in ("calibrate", "live"):
+    for cmd in ("calibrate", "live", "user-dsh"):
         parser2 = subs.add_parser(
             cmd,
-            help="验证历史样本" if cmd == "calibrate" else "运行独立 DSH SSH 训练会话",
+            help=(
+                "验证历史样本"
+                if cmd == "calibrate"
+                else "运行用户 DSH 节点自主训练会话"
+                if cmd == "user-dsh"
+                else "运行独立 DSH SSH 训练会话"
+            ),
         )
         parser2.add_argument("--config", type=Path, required=True)
         parser2.add_argument("--data", type=Path, required=True)
@@ -477,7 +483,7 @@ def main():
         parser2.add_argument("--rounds", type=int, default=1)
         parser2.add_argument("--batch", type=int, default=1)
         parser2.set_defaults(kind="Agent")
-        if cmd == "live":
+        if cmd in ("live", "user-dsh"):
             parser2.add_argument("--kind", choices=["Agent", "Skill"], default="Agent")
             parser2.add_argument("--asset", type=Path, required=True)
             parser2.add_argument("--id")
@@ -508,6 +514,12 @@ def main():
             from live.jobs import run
 
             return run(args, out, gepa, Adapter, asset, page)
+        if args.command == "user-dsh":
+            from live.user_dsh import run_user_dsh
+
+            return run_user_dsh(
+                args, out, gepa, asset, page, PROMPT, clean_proposal, validate_proposal
+            )
         execute(args, out, gepa)
 
 

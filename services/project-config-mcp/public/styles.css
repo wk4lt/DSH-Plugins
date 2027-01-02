@@ -1844,3 +1844,9 @@ button.recentRow:hover strong {color:var(--primary)}
   .assetGrid a:last-child {grid-column:1/-1;grid-template-columns:28px 1fr auto 18px}
   .assetGrid a:last-child b {font-size:21px}
 }
+.tr-suites {display:flex;flex-direction:column;gap:14px;min-width:min(760px,84vw)}
+.tr-suite-list {display:flex;flex-direction:column;gap:8px;max-height:55vh;overflow:auto}
+.tr-suite-editor {min-width:min(820px,88vw)}
+.tr-suite-cases {display:flex;flex-direction:column;gap:12px;max-height:54vh;overflow:auto;padding-right:4px}
+.tr-case-card {border:1px solid var(--border);border-radius:10px;padding:12px;background:var(--surface-muted,#f8fafc);display:flex;flex-direction:column;gap:8px}
+.tr-case-head {display:flex;align-items:center;justify-content:space-between;gap:8px}
